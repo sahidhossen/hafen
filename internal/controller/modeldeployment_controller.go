@@ -51,11 +51,15 @@ type ModelDeploymentReconciler struct {
 	// Metrics scrapes model pods. Nil means a metrics.Client with defaults.
 	Metrics MetricsSource
 	// Pending reports requests the router holds. Nil disables scale to
-	// zero, since nothing could scale the model back up.
+	// zero, since nothing could scale the model back up; only tests leave it
+	// nil.
 	Pending PendingSource
 	// ScaleInterval is how often a ModelDeployment whose replica count can
 	// change is revisited. Zero means DefaultScaleInterval.
 	ScaleInterval time.Duration
+	// ZeroScaleInterval is how often a ModelDeployment at zero replicas is
+	// revisited. Zero means DefaultZeroScaleInterval.
+	ZeroScaleInterval time.Duration
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
 
@@ -109,8 +113,8 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 		return ctrl.Result{}, statusErr
 	}
-	if scalingEnabled(md) && (requeue <= 0 || requeue > r.scaleInterval()) {
-		requeue = r.scaleInterval()
+	if tick := r.nextScaleTick(obs.scaling); scalingEnabled(md) && (requeue <= 0 || requeue > tick) {
+		requeue = tick
 	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }

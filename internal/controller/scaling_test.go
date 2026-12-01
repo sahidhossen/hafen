@@ -75,14 +75,20 @@ func (f *fakeMetrics) ScrapeAll(_ context.Context, targets []metrics.Target, _ i
 	return out
 }
 
-type fakePending struct{ n int64 }
+type fakePending struct {
+	n   int64
+	err error
+}
 
-func (f *fakePending) Pending(context.Context, types.NamespacedName) (int64, error) { return f.n, nil }
+func (f *fakePending) Pending(context.Context, types.NamespacedName) (int64, error) {
+	return f.n, f.err
+}
 
 var _ = Describe("Stable autoscaling", func() {
 	const (
 		namespace = "default"
 		interval  = 50 * time.Millisecond
+		zeroTick  = 20 * time.Millisecond
 	)
 
 	var (
@@ -100,6 +106,7 @@ var _ = Describe("Stable autoscaling", func() {
 		reconciler.Metrics = source
 		reconciler.Pending = pending
 		reconciler.ScaleInterval = interval
+		reconciler.ZeroScaleInterval = zeroTick
 		reconciler.Now = func() time.Time { return now }
 	}
 
@@ -308,7 +315,7 @@ var _ = Describe("Stable autoscaling", func() {
 		setDeploymentStatus(0)
 		for range 3 {
 			advance(time.Hour)
-			reconcileOnce()
+			Expect(reconcileOnce().RequeueAfter).To(Equal(zeroTick), "a model at zero is checked often for held requests")
 		}
 		Expect(replicas()).To(BeZero())
 		Expect(scaleEvents()).To(BeEmpty())
@@ -319,9 +326,71 @@ var _ = Describe("Stable autoscaling", func() {
 		Expect(*current.Status.Scaling.DesiredReplicas).To(BeZero())
 
 		pending.n = 2
-		reconcileOnce()
+		Expect(reconcileOnce().RequeueAfter).To(BeNumerically(">", zeroTick))
 		Expect(replicas()).To(Equal(int32(1)))
 		Expect(scaleEvents()).To(ConsistOf("Normal ScaledFromZero router pending 2 with no pods, replicas 0 -> 1"))
+		current = getMD()
+		Expect(current.Status.Phase).NotTo(Equal(servingv1alpha1.PhaseReady), "no pod serves the model yet")
+		Expect(*current.Status.Scaling.DesiredReplicas).To(Equal(int32(1)))
+	})
+
+	It("does not scale to zero while the router cannot be read", func() {
+		create(servingv1alpha1.ScalingSpec{
+			MinReplicas: new(int32(0)), MaxReplicas: new(int32(2)),
+			ScaleToZeroAfter: &metav1.Duration{Duration: time.Minute},
+		})
+		reconcileOnce()
+		addPod("a", vllmLoad{})
+		setDeploymentStatus(1)
+		reconcileOnce()
+		drainEvents(recorder)
+
+		pending.err = errors.New("no ready router pods match app.kubernetes.io/component=router in hafen-system")
+		for range 3 {
+			advance(time.Hour)
+			reconcileOnce()
+		}
+		Expect(replicas()).To(Equal(int32(1)))
+		Expect(scaleEvents()).To(BeEmpty())
+		Expect(scaling().LastDecision).To(Equal(servingv1alpha1.ScalingDecision{
+			Reason: reasonRouterReadFailed,
+			Message: "not scaling to zero without the router pending count (no ready router pods match " +
+				"app.kubernetes.io/component=router in hafen-system), replicas stay at 1",
+		}))
+
+		pending.err = nil
+		reconcileOnce()
+		Expect(replicas()).To(BeZero(), "the idle time still counts once the router answers")
+	})
+
+	It("stays at zero while the router cannot be read and scales up on the routers that answer", func() {
+		create(servingv1alpha1.ScalingSpec{
+			MinReplicas: new(int32(0)), MaxReplicas: new(int32(3)),
+			ScaleToZeroAfter: &metav1.Duration{Duration: time.Minute},
+		})
+		reconcileOnce()
+		addPod("a", vllmLoad{})
+		setDeploymentStatus(1)
+		reconcileOnce()
+		advance(2 * time.Minute)
+		reconcileOnce()
+		Expect(replicas()).To(BeZero())
+		deletePod("a")
+		setDeploymentStatus(0)
+		drainEvents(recorder)
+
+		pending.err = errors.New("scrape 2 of 2 router pods failed")
+		for range 3 {
+			advance(time.Minute)
+			Expect(reconcileOnce().RequeueAfter).To(Equal(zeroTick), "a failed read is retried on the next short tick")
+		}
+		Expect(replicas()).To(BeZero())
+		Expect(scaleEvents()).To(BeEmpty())
+
+		pending.n, pending.err = 1, errors.New("scrape 1 of 2 router pods failed")
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(1)))
+		Expect(scaleEvents()).To(ConsistOf("Normal ScaledFromZero router pending 1 with no pods, replicas 0 -> 1"))
 	})
 
 	It("decides without a pod that fails to scrape and never scales down on partial data", func() {

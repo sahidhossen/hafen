@@ -26,6 +26,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -65,6 +66,8 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var routerEndpoint string
+	var routerNamespace, routerSelector string
+	var routerMetricsPort int
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -90,6 +93,13 @@ func main() {
 	}
 	flag.StringVar(&routerEndpoint, "router-endpoint", "http://hafen-router.hafen-system.svc/v1",
 		"The OpenAI-compatible URL of the shared router, reported as the endpoint of every ModelDeployment.")
+	flag.StringVar(&routerNamespace, "router-namespace", controller.DefaultRouterNamespace,
+		"The namespace of the router pods, scraped for the requests they hold while a model is at zero replicas.")
+	flag.StringVar(&routerSelector, "router-selector", controller.DefaultRouterSelector,
+		"The label selector of the router pods. They must also carry app.kubernetes.io/managed-by=hafen "+
+			"to be in the operator's pod cache.")
+	flag.IntVar(&routerMetricsPort, "router-metrics-port", controller.DefaultRouterMetricsPort,
+		"The port the router pods serve /metrics on.")
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
@@ -176,11 +186,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	routerPods, err := labels.Parse(routerSelector)
+	if err != nil {
+		setupLog.Error(err, "Invalid router selector", "router-selector", routerSelector)
+		os.Exit(1)
+	}
 	if err := (&controller.ModelDeploymentReconciler{
 		Client:         mgr.GetClient(),
 		Scheme:         mgr.GetScheme(),
 		Recorder:       mgr.GetEventRecorder("modeldeployment-controller"),
 		RouterEndpoint: routerEndpoint,
+		Pending: &controller.RouterPending{
+			Reader:    mgr.GetClient(),
+			Namespace: routerNamespace,
+			Selector:  routerPods,
+			Port:      routerMetricsPort,
+		},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "modeldeployment")
 		os.Exit(1)

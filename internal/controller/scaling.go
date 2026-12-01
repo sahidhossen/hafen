@@ -42,6 +42,11 @@ const (
 	// can change is scraped and its replica count decided.
 	DefaultScaleInterval = 15 * time.Second
 
+	// DefaultZeroScaleInterval is how often a ModelDeployment at zero
+	// replicas is revisited. The router holds a request until a pod is
+	// ready, so this bounds the delay it adds to every cold start.
+	DefaultZeroScaleInterval = 2 * time.Second
+
 	// scrapeConcurrency bounds the scrapes in flight for one ModelDeployment.
 	scrapeConcurrency = 8
 
@@ -51,8 +56,9 @@ const (
 	eventScaledFromZero = "ScaledFromZero"
 	actionScale         = "Scale"
 
-	reasonPartialScrape   = "PartialScrape"
-	reasonNoPendingSource = "NoPendingSource"
+	reasonPartialScrape    = "PartialScrape"
+	reasonNoPendingSource  = "NoPendingSource"
+	reasonRouterReadFailed = "RouterReadFailed"
 )
 
 // MetricsSource scrapes the metrics endpoints of model pods.
@@ -122,6 +128,22 @@ func (r *ModelDeploymentReconciler) scaleInterval() time.Duration {
 		return r.ScaleInterval
 	}
 	return DefaultScaleInterval
+}
+
+func (r *ModelDeploymentReconciler) zeroScaleInterval() time.Duration {
+	if r.ZeroScaleInterval > 0 {
+		return r.ZeroScaleInterval
+	}
+	return DefaultZeroScaleInterval
+}
+
+// nextScaleTick returns when md is next scraped, sooner while it sits at zero
+// replicas so a request the router holds is noticed quickly.
+func (r *ModelDeploymentReconciler) nextScaleTick(st *servingv1alpha1.ScalingStatus) time.Duration {
+	if st != nil && st.DesiredReplicas != nil && *st.DesiredReplicas == 0 {
+		return r.zeroScaleInterval()
+	}
+	return r.scaleInterval()
 }
 
 func (r *ModelDeploymentReconciler) metricsSource() MetricsSource {
@@ -231,13 +253,18 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	signals := sig.signals
 	signals.Replicas = deploymentReplicas(dep)
 	signals.ReadyReplicas = ready
+	var pendingErr error
 	if r.Pending != nil {
-		pending, err := r.Pending.Pending(ctx, key)
-		if err != nil {
-			logf.FromContext(ctx).Info("Failed to read router pending requests, deciding without them", "error", err.Error())
-		} else {
-			signals.RouterPending = pending
+		// On a partial failure the pods that answered still count: pending
+		// requests they report are real demand. At zero replicas a lower
+		// count is impossible, so a failure there only waits for the next tick.
+		var pending int64
+		pending, pendingErr = r.Pending.Pending(ctx, key)
+		if err := pendingErr; err != nil {
+			logf.FromContext(ctx).Info("Failed to read router pending requests, deciding on the pods that answered",
+				"pending", pending, "error", err.Error())
 		}
+		signals.RouterPending = pending
 	}
 
 	prev := md.Status.Scaling
@@ -258,6 +285,19 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 			Reason:   reasonNoPendingSource,
 			Message:  fmt.Sprintf("not scaling to zero without a router pending source to scale back, %s", change),
 			State:    decision.State,
+		}
+	}
+	if pendingErr != nil && decision.Replicas == 0 && signals.Replicas > 0 {
+		// A router that did not answer may hold requests for the model, and
+		// at zero nothing would serve them until the router is read again.
+		held := decision.State
+		held.BelowSince = state.BelowSince
+		decision = scaler.Decision{
+			Replicas: signals.Replicas,
+			Reason:   reasonRouterReadFailed,
+			Message: fmt.Sprintf("not scaling to zero without the router pending count (%v), replicas stay at %d",
+				pendingErr, signals.Replicas),
+			State: held,
 		}
 	}
 	if sig.failed > 0 && decision.Replicas < signals.Replicas {

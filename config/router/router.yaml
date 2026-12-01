@@ -27,6 +27,9 @@ spec:
       labels:
         app.kubernetes.io/name: hafen
         app.kubernetes.io/component: router
+        # The operator caches only pods with this label and scrapes the
+        # router pods for the requests they hold.
+        app.kubernetes.io/managed-by: hafen
     spec:
       securityContext:
         runAsNonRoot: true
