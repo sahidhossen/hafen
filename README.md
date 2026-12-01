@@ -55,6 +55,11 @@ Hafen targets small teams running 1 to 8 GPUs who want something they can instal
 - **[KServe](https://github.com/kserve/kserve)**: you serve many kinds of models, not only LLMs, and need enterprise features.
 - **[KubeAI](https://github.com/kubeai-project/kubeai)**: you want simple LLM serving with scale from zero and do not need canary rollouts with automatic rollback.
 
+## Guides
+
+- [Canary rollouts](docs/canary-rollouts.md)
+- [Demo: a coding agent on Hafen](docs/demo-coding-agent.md)
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md) and report security issues as described in [SECURITY.md](SECURITY.md).
