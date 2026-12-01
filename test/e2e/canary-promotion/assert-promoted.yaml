@@ -1,0 +1,51 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: canary-promotion
+status:
+  # Promotion is status only (ADR 0013): spec.model still says main, but the
+  # stable version serves the promoted revision.
+  stable:
+    source: hf://hafen/mock
+    revision: v2
+    readyReplicas: 1
+  traffic:
+    stableWeight: 100
+    (canaryWeight == null): true
+  (canary == null): true
+  lastRollout:
+    version: hafen/mock@v2
+    result: Promoted
+    reason: Healthy
+    promotedSource: hf://hafen/mock
+    promotedRevision: v2
+    replacedSource: hf://hafen/mock
+    replacedRevision: main
+    (canaryHash != null): true
+    (time != null): true
+  (conditions[?type == 'CanaryHealthy']):
+    - status: "True"
+      reason: Healthy
+---
+# The stable pods were replaced: every pod runs the promoted revision and none
+# of the old revision is left.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: canary-promotion-stable
+spec:
+  template:
+    spec:
+      (containers[0].env[?name == 'MODEL_REVISION'].value): [v2]
+status:
+  replicas: 1
+  updatedReplicas: 1
+  readyReplicas: 1
+---
+apiVersion: events.k8s.io/v1
+kind: Event
+type: Normal
+reason: Promoted
+regarding:
+  kind: ModelDeployment
+  name: canary-promotion

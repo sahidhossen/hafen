@@ -1,0 +1,26 @@
+# Four requests in flight for 60 seconds, half of them routed to the canary,
+# which keeps the canary above the 10 requests the analysis needs per check
+# until it is promoted.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadtest
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: loadtest
+          # Built and loaded into the cluster by make e2e.
+          image: hafen-loadtest:dev
+          imagePullPolicy: Never
+          args:
+            # The load tester appends /v1/chat/completions to the base URL.
+            - --url=http://hafen-router.hafen-system.svc
+            - --model=canary-promotion
+            - --concurrency=4
+            - --duration=60s
+            - --max-tokens=8
+            - --timeout=30s
+            - --output=json

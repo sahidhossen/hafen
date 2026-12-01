@@ -1,0 +1,18 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: canary-promotion
+status:
+  canary:
+    revision: v2
+    readyReplicas: 1
+  traffic:
+    stableWeight: 50
+    canaryWeight: 50
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: canary-promotion-canary
+status:
+  readyReplicas: 1

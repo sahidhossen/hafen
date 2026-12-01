@@ -1,0 +1,43 @@
+# A canary that stays within its analysis limits for promoteAfter is promoted:
+# the decision is recorded in status, the stable Deployment rolls to the
+# canary's model, all traffic returns to it and the canary Deployment is
+# removed. The spec is left as the user wrote it (ADR 0013).
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: canary-promotion
+spec:
+  steps:
+    - name: create the ModelDeployment with a healthy canary
+      try:
+        - apply:
+            file: modeldeployment.yaml
+        - assert:
+            file: assert-canary-ready.yaml
+    - name: send load through the router
+      try:
+        - apply:
+            file: loadtest-job.yaml
+    - name: promote the canary
+      try:
+        - assert:
+            timeout: 2m
+            file: assert-promoted.yaml
+        - error:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: canary-promotion-canary
+        - assert:
+            resource:
+              apiVersion: serving.hafen.dev/v1alpha1
+              kind: ModelDeployment
+              metadata:
+                name: canary-promotion
+              spec:
+                model:
+                  revision: main
+      catch:
+        - podLogs:
+            selector: job-name=loadtest

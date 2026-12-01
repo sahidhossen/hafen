@@ -260,6 +260,9 @@ E2E_CURL_LOCAL_IMAGE ?= hafen-e2e-curl:8.17.0
 
 # E2E_MOCK_QUEUE_IMG is the queueing variant of MOCK_IMG the scaling tests run.
 E2E_MOCK_QUEUE_IMG ?= hafen-mock-queue:dev
+# E2E_MOCK_FAULTY_IMG is the variant of MOCK_IMG the canary tests run. It
+# fails and slows down only the model revision v2-bad.
+E2E_MOCK_FAULTY_IMG ?= hafen-mock-faulty:dev
 
 .PHONY: e2e-load-images
 e2e-load-images: kind ## Build and load the images the e2e tests use into the kind cluster.
@@ -271,7 +274,12 @@ e2e-load-images: kind ## Build and load the images the e2e tests use into the ki
 	@# at a time and takes a second for 20 tokens, so extra requests queue.
 	printf 'FROM %s\nENV MOCK_MAX_CONCURRENCY=1 MOCK_TOKENS_PER_SECOND=20\n' "$(MOCK_IMG)" | \
 		$(CONTAINER_TOOL) build -t "$(E2E_MOCK_QUEUE_IMG)" -
-	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(E2E_CURL_LOCAL_IMAGE)" "$(E2E_MOCK_QUEUE_IMG)"
+	@# Stable and canary share the engine image, so the canary tests get a
+	@# variant that fails half the requests and waits a second for the first
+	@# token, but only when it serves revision v2-bad.
+	printf 'FROM %s\nENV MOCK_FAULT_REVISION=v2-bad MOCK_ERROR_RATE=0.5 MOCK_TTFT=1s\n' "$(MOCK_IMG)" | \
+		$(CONTAINER_TOOL) build -t "$(E2E_MOCK_FAULTY_IMG)" -
+	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(E2E_CURL_LOCAL_IMAGE)" "$(E2E_MOCK_QUEUE_IMG)" "$(E2E_MOCK_FAULTY_IMG)"
 
 .PHONY: e2e-run
 e2e-run: chainsaw e2e-load-images ## Run the e2e tests against the kind cluster KIND_CLUSTER in the current kubeconfig, with the operator deployed.

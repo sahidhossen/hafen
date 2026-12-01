@@ -1,0 +1,34 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: canary-rollback
+spec:
+  runtime: custom
+  model:
+    source: hf://hafen/mock
+    revision: main
+  engine:
+    # The mock with faults baked in for revision v2-bad only, built and
+    # loaded by make e2e-run: half the canary requests fail and the first
+    # token takes a second. The stable revision main is healthy.
+    image: hafen-mock-faulty:dev
+    port: 8000
+    healthPath: /health
+    queueDepthMetric: vllm:num_requests_waiting
+  resources:
+    gpu: 0
+    memory: 128Mi
+  cache:
+    size: 1Gi
+  rollout:
+    canary:
+      model:
+        source: hf://hafen/mock
+        revision: v2-bad
+      weight: 50
+    analysis:
+      interval: 5s
+      maxP95TTFT: 800ms
+      maxErrorRatePercent: 2
+      # Long enough that the canary can only be rolled back.
+      promoteAfter: 10m

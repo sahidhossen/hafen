@@ -1,0 +1,33 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: canary-rollback
+status:
+  stable:
+    source: hf://hafen/mock
+    revision: main
+  traffic:
+    stableWeight: 100
+    (canaryWeight == null): true
+  (canary == null): true
+  lastRollout:
+    version: hafen/mock@v2-bad
+    result: RolledBack
+    # The mock fails half the canary requests and delays the first token past
+    # maxP95TTFT, so either limit can be the one breached first: the error
+    # rate when the first judged window holds a failed request, which is
+    # almost always, the p95 TTFT otherwise.
+    (contains(['ErrorRateExceeded', 'TTFTExceeded'], reason)): true
+    (canaryHash != null): true
+    (promotedSource == null): true
+  (conditions[?type == 'CanaryHealthy']):
+    - status: "False"
+      (contains(['ErrorRateExceeded', 'TTFTExceeded'], reason)): true
+---
+apiVersion: events.k8s.io/v1
+kind: Event
+type: Warning
+reason: RolledBack
+regarding:
+  kind: ModelDeployment
+  name: canary-rollback

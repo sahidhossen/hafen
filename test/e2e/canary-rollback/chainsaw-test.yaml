@@ -1,0 +1,35 @@
+# A canary that breaches its analysis limits is rolled back: the decision is
+# recorded in status, all traffic returns to the stable version and the canary
+# Deployment is removed. The analysis checks every 5 seconds and judges a
+# window once it holds 10 canary requests, so the rollback lands within a few
+# checks of the load starting.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: canary-rollback
+spec:
+  steps:
+    - name: create the ModelDeployment with a faulty canary
+      try:
+        - apply:
+            file: modeldeployment.yaml
+        - assert:
+            file: assert-canary-ready.yaml
+    - name: send load through the router
+      try:
+        - apply:
+            file: loadtest-job.yaml
+    - name: roll the canary back
+      try:
+        - assert:
+            timeout: 90s
+            file: assert-rolled-back.yaml
+        - error:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: canary-rollback-canary
+      catch:
+        - podLogs:
+            selector: job-name=loadtest
