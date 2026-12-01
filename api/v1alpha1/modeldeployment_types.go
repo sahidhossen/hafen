@@ -207,6 +207,46 @@ type RolloutSpec struct {
 	Analysis *AnalysisSpec `json:"analysis,omitempty"`
 }
 
+// CacheAccessMode is how the weight cache volume can be mounted.
+// +kubebuilder:validation:Enum=ReadWriteOnce;ReadWriteMany
+type CacheAccessMode string
+
+const (
+	// CacheReadWriteOnce mounts the cache on one node at a time.
+	CacheReadWriteOnce CacheAccessMode = "ReadWriteOnce"
+	// CacheReadWriteMany mounts the cache on many nodes at once.
+	CacheReadWriteMany CacheAccessMode = "ReadWriteMany"
+)
+
+// CacheSpec configures the PersistentVolumeClaim that holds downloaded model
+// weights. One claim per ModelDeployment holds every model version, so the
+// stable and canary versions share it.
+type CacheSpec struct {
+	// size is the capacity of the weight cache. Kubernetes can expand a claim
+	// but never shrink one, so size may only be increased after creation; a
+	// decrease is rejected here rather than failing later on the claim.
+	// Growing it needs a storage class that allows volume expansion.
+	// +optional
+	// +kubebuilder:default="20Gi"
+	// +kubebuilder:validation:XValidation:rule="quantity(string(self)).compareTo(quantity('1Gi')) >= 0",message="cache.size must be at least 1Gi"
+	// +kubebuilder:validation:XValidation:rule="quantity(string(self)).compareTo(quantity(string(oldSelf))) >= 0",message="cache.size can only be increased"
+	Size *resource.Quantity `json:"size,omitempty"`
+
+	// storageClassName is the storage class of the cache claim. When unset the
+	// cluster default is used. Changes after the claim exists are not applied.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	StorageClassName *string `json:"storageClassName,omitempty"`
+
+	// accessMode is ReadWriteOnce or ReadWriteMany. ReadWriteOnce limits all
+	// replicas to the node that holds the volume; ReadWriteMany, with a storage
+	// class that supports it, lets replicas spread across nodes. Changes after
+	// the claim exists are not applied.
+	// +optional
+	// +kubebuilder:default=ReadWriteOnce
+	AccessMode CacheAccessMode `json:"accessMode,omitempty"`
+}
+
 // ModelDeploymentSpec defines the desired state of ModelDeployment.
 // +kubebuilder:validation:XValidation:rule="self.runtime != 'custom' || (has(self.engine) && has(self.engine.image) && size(self.engine.image) > 0)",message="engine.image is required when runtime is custom"
 // +kubebuilder:validation:XValidation:rule="!has(self.rollout) || !has(self.rollout.canary) || self.rollout.canary.model.source != self.model.source || self.rollout.canary.model.revision != self.model.revision",message="rollout.canary.model must differ from model in source or revision"
@@ -235,6 +275,11 @@ type ModelDeploymentSpec struct {
 	// rollout describes a canary rollout of a new model version.
 	// +optional
 	Rollout *RolloutSpec `json:"rollout,omitempty"`
+
+	// cache configures the volume that holds downloaded model weights.
+	// +optional
+	// +kubebuilder:default={}
+	Cache *CacheSpec `json:"cache,omitempty"`
 }
 
 // Phase is a short summary of where a ModelDeployment is in its lifecycle.
@@ -365,7 +410,11 @@ type ModelDeploymentStatus struct {
 // +kubebuilder:printcolumn:name="Endpoint",type=string,JSONPath=`.status.endpoint`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// ModelDeployment deploys and serves one model on the cluster.
+// ModelDeployment deploys and serves one model on the cluster. Its name is
+// limited to 50 characters so the names of its children, such as
+// <name>-weights, <name>-stable and <name>-canary, stay within the
+// 63-character limit for Service names.
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 50",message="metadata.name must be at most 50 characters"
 type ModelDeployment struct {
 	metav1.TypeMeta `json:",inline"`
 

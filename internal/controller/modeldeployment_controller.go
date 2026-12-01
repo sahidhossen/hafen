@@ -18,13 +18,21 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 )
+
+// conflictRequeueDelay is short because a conflict clears as soon as the
+// cache catches up with the write that caused it.
+const conflictRequeueDelay = time.Second
 
 // ModelDeploymentReconciler reconciles a ModelDeployment object
 type ModelDeploymentReconciler struct {
@@ -35,9 +43,29 @@ type ModelDeploymentReconciler struct {
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update
 
 // Reconcile moves the cluster state toward the ModelDeployment spec.
-func (r *ModelDeploymentReconciler) Reconcile(_ context.Context, _ ctrl.Request) (ctrl.Result, error) {
+func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	md := &servingv1alpha1.ModelDeployment{}
+	if err := r.Get(ctx, req.NamespacedName, md); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, fmt.Errorf("get modeldeployment %s: %w", req.NamespacedName, err)
+	}
+	if !md.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+
+	if err := r.reconcileWeightCache(ctx, md); err != nil {
+		// A conflict only means our cached copy is stale; retry with a fresh
+		// read instead of logging an error and backing off.
+		if apierrors.IsConflict(err) {
+			return ctrl.Result{RequeueAfter: conflictRequeueDelay}, nil
+		}
+		return ctrl.Result{}, err
+	}
 	return ctrl.Result{}, nil
 }
 
@@ -45,6 +73,7 @@ func (r *ModelDeploymentReconciler) Reconcile(_ context.Context, _ ctrl.Request)
 func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&servingv1alpha1.ModelDeployment{}).
+		Owns(&corev1.PersistentVolumeClaim{}).
 		Named("modeldeployment").
 		Complete(r)
 }

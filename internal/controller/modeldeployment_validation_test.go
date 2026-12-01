@@ -106,6 +106,12 @@ var _ = Describe("ModelDeployment validation", func() {
 		Expect(s.ScaleToZeroAfter.Duration).To(Equal(15 * time.Minute))
 		Expect(s.ColdStartTimeout.Duration).To(Equal(180 * time.Second))
 
+		c := got.Spec.Cache
+		Expect(c).NotTo(BeNil())
+		Expect(c.Size.String()).To(Equal("20Gi"))
+		Expect(c.AccessMode).To(Equal(servingv1alpha1.CacheReadWriteOnce))
+		Expect(c.StorageClassName).To(BeNil())
+
 		r := got.Spec.Rollout
 		Expect(r.Canary.Weight).To(Equal(int32(10)))
 		Expect(r.Canary.Model.Revision).To(Equal("main"))
@@ -140,6 +146,19 @@ var _ = Describe("ModelDeployment validation", func() {
 		Expect(got.Spec.Engine.QueueDepthMetric).To(Equal("te_queue_size"))
 	})
 
+	It("caps the name at 50 characters", func() {
+		ok := specManifest("  runtime: vllm\n  model: {source: hf://org/model}\n")
+		ok.SetName(strings.Repeat("a", 50))
+		Expect(k8sClient.Create(ctx, ok)).To(Succeed())
+		deleteObject(ok)
+
+		tooLong := specManifest("  runtime: vllm\n  model: {source: hf://org/model}\n")
+		tooLong.SetName(strings.Repeat("a", 51))
+		err := k8sClient.Create(ctx, tooLong)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected Invalid error, got %v", err)
+		Expect(err.Error()).To(ContainSubstring("metadata.name must be at most 50 characters"))
+	})
+
 	DescribeTable("accepts valid specs",
 		func(spec string) {
 			obj := specManifest(spec)
@@ -171,6 +190,10 @@ var _ = Describe("ModelDeployment validation", func() {
 		Entry("revision v1.0 with dots inside a segment", `
   runtime: vllm
   model: {source: hf://org/a, revision: v1.0..rc1}`),
+		Entry("cache size of exactly 1Gi", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  cache: {size: 1Gi}`),
 		Entry("canary weight 99", `
   runtime: vllm
   model: {source: hf://org/a}
@@ -248,6 +271,26 @@ var _ = Describe("ModelDeployment validation", func() {
 		Entry("empty revision", `
   runtime: vllm
   model: {source: hf://org/model, revision: ""}`, "spec.model.revision"),
+		Entry("cache size of zero", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  cache: {size: 0}`, "cache.size must be at least 1Gi"),
+		Entry("negative cache size", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  cache: {size: -5Gi}`, "cache.size must be at least 1Gi"),
+		Entry("cache size below 1Gi", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  cache: {size: 1m}`, "cache.size must be at least 1Gi"),
+		Entry("cache size of 1000Mi", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  cache: {size: 1000Mi}`, "cache.size must be at least 1Gi"),
+		Entry("unknown cache access mode", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  cache: {accessMode: ReadOnlyMany}`, `spec.cache.accessMode: Unsupported value: "ReadOnlyMany"`),
 		Entry("revision that climbs out", `
   runtime: vllm
   model: {source: hf://org/model, revision: ../x}`, "revision must not contain '..' path segments"),

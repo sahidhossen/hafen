@@ -38,7 +38,11 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: ModelDeployment deploys and serves one model on the cluster.
+        description: |-
+          ModelDeployment deploys and serves one model on the cluster. Its name is
+          limited to 50 characters so the names of its children, such as
+          <name>-weights, <name>-stable and <name>-canary, stay within the
+          63-character limit for Service names.
         properties:
           apiVersion:
             description: |-
@@ -60,6 +64,47 @@ spec:
           spec:
             description: spec defines the desired state of ModelDeployment
             properties:
+              cache:
+                default: {}
+                description: cache configures the volume that holds downloaded model
+                  weights.
+                properties:
+                  accessMode:
+                    default: ReadWriteOnce
+                    description: |-
+                      accessMode is ReadWriteOnce or ReadWriteMany. ReadWriteOnce limits all
+                      replicas to the node that holds the volume; ReadWriteMany, with a storage
+                      class that supports it, lets replicas spread across nodes. Changes after
+                      the claim exists are not applied.
+                    enum:
+                    - ReadWriteOnce
+                    - ReadWriteMany
+                    type: string
+                  size:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: 20Gi
+                    description: |-
+                      size is the capacity of the weight cache. Kubernetes can expand a claim
+                      but never shrink one, so size may only be increased after creation; a
+                      decrease is rejected here rather than failing later on the claim.
+                      Growing it needs a storage class that allows volume expansion.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                    x-kubernetes-validations:
+                    - message: cache.size must be at least 1Gi
+                      rule: quantity(string(self)).compareTo(quantity('1Gi')) >= 0
+                    - message: cache.size can only be increased
+                      rule: quantity(string(self)).compareTo(quantity(string(oldSelf)))
+                        >= 0
+                  storageClassName:
+                    description: |-
+                      storageClassName is the storage class of the cache claim. When unset the
+                      cluster default is used. Changes after the claim exists are not applied.
+                    maxLength: 253
+                    type: string
+                type: object
               engine:
                 description: engine overrides the runtime image and flags.
                 properties:
@@ -474,6 +519,9 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: metadata.name must be at most 50 characters
+          rule: size(self.metadata.name) <= 50
     served: true
     storage: true
     subresources:
