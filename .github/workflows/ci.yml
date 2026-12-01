@@ -70,3 +70,5 @@ jobs:
           persist-credentials: false
       - name: Build operator image
         run: make docker-build IMG=hafen-operator:ci
+      - name: Build mock runtime image
+        run: make docker-build-mock MOCK_IMG=hafen-mock:ci

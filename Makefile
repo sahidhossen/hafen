@@ -1,5 +1,7 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
+# MOCK_IMG is the image for the mock model server used in tests.
+MOCK_IMG ?= hafen-mock:dev
 # YEAR is the copyright year in generated file headers. It is fixed so
 # regenerating code in a later year does not change existing files.
 YEAR ?= 2026
@@ -100,6 +102,10 @@ run: manifests generate fmt vet ## Run a controller from your host.
 .PHONY: docker-build
 docker-build: ## Build docker image with the manager.
 	$(CONTAINER_TOOL) build -t ${IMG} .
+
+.PHONY: docker-build-mock
+docker-build-mock: ## Build docker image with the mock model server.
+	$(CONTAINER_TOOL) build -f runtimes/mock/Dockerfile -t ${MOCK_IMG} .
 
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
