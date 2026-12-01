@@ -34,6 +34,8 @@ type Input struct {
 	Failure bool
 	// Pods is the number of stable pods that exist, ready or not.
 	Pods int32
+	// DesiredPods is the stable replica count asked for.
+	DesiredPods int32
 	// NotReadySince is when the current wait for ready pods began. Zero
 	// means unknown, which never times out.
 	NotReadySince time.Time
@@ -54,10 +56,14 @@ type Result struct {
 	Requeue time.Duration
 }
 
-// Compute returns the phase for in. A version that serves stays Ready even
-// when the reconcile has problems; those show in the conditions instead.
+// Compute returns the phase for in. A version that serves is Scaling while
+// its pod count differs from the desired count and Ready otherwise, even when
+// the reconcile has problems; those show in the conditions instead.
 func Compute(in Input) Result {
 	if in.Ready {
+		if in.Pods != in.DesiredPods {
+			return Result{Phase: servingv1alpha1.PhaseScaling}
+		}
 		return Result{Phase: servingv1alpha1.PhaseReady}
 	}
 	if in.Failure {

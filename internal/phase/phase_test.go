@@ -59,13 +59,38 @@ func TestCompute(t *testing.T) {
 		},
 		{
 			name: "ready",
-			in:   Input{Ready: true, Pods: 1, NotReadySince: now.Add(-time.Hour)},
+			in:   Input{Ready: true, Pods: 1, DesiredPods: 1, NotReadySince: now.Add(-time.Hour)},
 			want: Result{Phase: servingv1alpha1.PhaseReady},
 		},
 		{
 			name: "ready wins over a failure",
-			in:   Input{Ready: true, Failure: true, Pods: 1},
+			in:   Input{Ready: true, Failure: true, Pods: 1, DesiredPods: 1},
 			want: Result{Phase: servingv1alpha1.PhaseReady},
+		},
+		{
+			name: "scaling up while serving",
+			in:   Input{Ready: true, Pods: 1, DesiredPods: 3},
+			want: Result{Phase: servingv1alpha1.PhaseScaling},
+		},
+		{
+			name: "scaling down while serving",
+			in:   Input{Ready: true, Pods: 3, DesiredPods: 2},
+			want: Result{Phase: servingv1alpha1.PhaseScaling},
+		},
+		{
+			name: "pods still stopping after scale to zero",
+			in:   Input{Ready: true, Pods: 1},
+			want: Result{Phase: servingv1alpha1.PhaseScaling},
+		},
+		{
+			name: "scaled to zero",
+			in:   Input{Ready: true},
+			want: Result{Phase: servingv1alpha1.PhaseReady},
+		},
+		{
+			name: "scaling from zero loads first",
+			in:   Input{DesiredPods: 1, NotReadySince: now.Add(-time.Second)},
+			want: Result{Phase: servingv1alpha1.PhasePending, Requeue: timeout - time.Second},
 		},
 		{
 			name: "failure while loading",

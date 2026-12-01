@@ -63,6 +63,9 @@ type observed struct {
 	// cacheResizeFailure explains why the weight cache cannot grow, empty
 	// when it can.
 	cacheResizeFailure string
+	// scaling is the outcome of this reconcile's scaling tick, nil when no
+	// tick ran.
+	scaling *servingv1alpha1.ScalingStatus
 }
 
 // computeStatus returns the status md should have and, when the phase can
@@ -88,9 +91,18 @@ func (r *ModelDeploymentReconciler) computeStatus(
 	}
 	setCondition(&st.Conditions, degraded, gen, now)
 
+	switch {
+	case !scalingEnabled(md):
+		st.Scaling = nil
+	case obs.scaling != nil:
+		st.Scaling = obs.scaling
+	}
+
 	// Without a fresh look at the Deployment the last known pod counts and
 	// conditions stay as they were.
+	desired := st.Stable.Replicas
 	if dep := obs.stable; dep != nil {
+		desired = deploymentReplicas(dep)
 		tpl := dep.Spec.Template.Annotations
 		st.Stable = servingv1alpha1.VersionStatus{
 			Source:        tpl[annotationModelSource],
@@ -122,6 +134,7 @@ func (r *ModelDeploymentReconciler) computeStatus(
 		Ready:            meta.IsStatusConditionTrue(st.Conditions, conditionReady),
 		Failure:          obs.cacheResizeFailure != "" || (reconcileErr != nil && !isTransient(reconcileErr)),
 		Pods:             st.Stable.Replicas,
+		DesiredPods:      desired,
 		NotReadySince:    notReadySince,
 		ColdStartTimeout: timeout,
 		Now:              now,
@@ -200,7 +213,7 @@ func setCondition(conditions *[]metav1.Condition, c metav1.Condition, gen int64,
 func (r *ModelDeploymentReconciler) updateStatus(
 	ctx context.Context, md *servingv1alpha1.ModelDeployment, obs *observed, reconcileErr error,
 ) (time.Duration, error) {
-	st, requeue := r.computeStatus(md, obs, reconcileErr, time.Now())
+	st, requeue := r.computeStatus(md, obs, reconcileErr, r.now())
 	if equality.Semantic.DeepEqual(st, md.Status) {
 		return requeue, nil
 	}

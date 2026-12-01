@@ -27,8 +27,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 )
@@ -46,6 +48,18 @@ type ModelDeploymentReconciler struct {
 	// RouterEndpoint is the shared router URL reported as every
 	// ModelDeployment's endpoint.
 	RouterEndpoint string
+	// Metrics scrapes model pods. Nil means a metrics.Client with defaults.
+	Metrics MetricsSource
+	// Pending reports requests the router holds. Nil disables scale to
+	// zero, since nothing could scale the model back up.
+	Pending PendingSource
+	// ScaleInterval is how often a ModelDeployment whose replica count can
+	// change is revisited. Zero means DefaultScaleInterval.
+	ScaleInterval time.Duration
+	// Now returns the current time. Nil means time.Now.
+	Now func() time.Time
+
+	counters requestCounters
 }
 
 // The reconciler never writes a ModelDeployment's spec or metadata, only its
@@ -57,6 +71,7 @@ type ModelDeploymentReconciler struct {
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile moves the cluster state toward the ModelDeployment spec.
@@ -64,6 +79,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	md := &servingv1alpha1.ModelDeployment{}
 	if err := r.Get(ctx, req.NamespacedName, md); err != nil {
 		if apierrors.IsNotFound(err) {
+			r.counters.forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("get modeldeployment %s: %w", req.NamespacedName, err)
@@ -93,6 +109,9 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 		return ctrl.Result{}, statusErr
 	}
+	if scalingEnabled(md) && (requeue <= 0 || requeue > r.scaleInterval()) {
+		requeue = r.scaleInterval()
+	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
@@ -113,8 +132,13 @@ func (r *ModelDeploymentReconciler) reconcileWorkload(
 // SetupWithManager sets up the controller with the Manager.
 func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&servingv1alpha1.ModelDeployment{}).
+		// Every status write would otherwise trigger another reconcile, and
+		// the scaling state changes on most ticks; the scale interval
+		// requeue drives the loop instead.
+		For(&servingv1alpha1.ModelDeployment{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&corev1.PersistentVolumeClaim{}).
+		// Deployment status changes also run a scaling tick. That only
+		// scrapes sooner; Decide keys on time, not on how often it runs.
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Named("modeldeployment").

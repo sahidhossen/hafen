@@ -42,7 +42,13 @@ func (r *ModelDeploymentReconciler) reconcileStable(ctx context.Context, md *ser
 		return err
 	}
 	obs.stable = dep
-	return r.reconcileService(ctx, md, versionStable)
+	if err := r.reconcileService(ctx, md, versionStable); err != nil {
+		return err
+	}
+	if !scalingEnabled(md) {
+		return nil
+	}
+	return r.reconcileScaling(ctx, md, dep, profile, obs)
 }
 
 func (r *ModelDeploymentReconciler) reconcileDeployment(
@@ -72,7 +78,7 @@ func (r *ModelDeploymentReconciler) reconcileDeployment(
 		if dep.Spec.Replicas != nil {
 			oldReplicas = *dep.Spec.Replicas
 		}
-		dep.Spec.Replicas = new(desiredReplicas(md, dep.Spec.Replicas))
+		dep.Spec.Replicas = new(desiredReplicas(md, dep))
 		dep.Spec.Strategy = deploymentStrategy(md)
 
 		// The API server fills in defaults on the template, so comparing it

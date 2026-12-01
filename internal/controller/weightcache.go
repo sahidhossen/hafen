@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -41,6 +42,12 @@ const (
 )
 
 var defaultCacheSize = resource.MustParse("20Gi")
+
+// ManagedPodSelector selects the pods Hafen creates. The manager's pod cache
+// is limited to it, so every pod the reconciler lists must carry these labels.
+func ManagedPodSelector() labels.Selector {
+	return labels.SelectorFromSet(labels.Set{labelManagedBy: appName})
+}
 
 func weightCacheName(mdName string) string {
 	return mdName + weightCacheSuffix

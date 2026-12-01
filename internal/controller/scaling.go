@@ -1,0 +1,330 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
+	"github.com/sahidhossen/hafen/internal/metrics"
+	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
+	"github.com/sahidhossen/hafen/internal/scaler"
+)
+
+const (
+	// DefaultScaleInterval is how often a ModelDeployment whose replica count
+	// can change is scraped and its replica count decided.
+	DefaultScaleInterval = 15 * time.Second
+
+	// scrapeConcurrency bounds the scrapes in flight for one ModelDeployment.
+	scrapeConcurrency = 8
+
+	eventScaledUp       = "ScaledUp"
+	eventScaledDown     = "ScaledDown"
+	eventScaledToZero   = "ScaledToZero"
+	eventScaledFromZero = "ScaledFromZero"
+	actionScale         = "Scale"
+
+	reasonPartialScrape   = "PartialScrape"
+	reasonNoPendingSource = "NoPendingSource"
+)
+
+// MetricsSource scrapes the metrics endpoints of model pods.
+// *metrics.Client implements it.
+type MetricsSource interface {
+	ScrapeAll(ctx context.Context, targets []metrics.Target, concurrency int) []metrics.Result
+}
+
+// PendingSource reports how many requests the router holds for a
+// ModelDeployment because no pod can serve them yet.
+type PendingSource interface {
+	Pending(ctx context.Context, md types.NamespacedName) (int64, error)
+}
+
+var defaultMetricsSource MetricsSource = &metrics.Client{}
+
+// requestCounters remembers each pod's request counter from the last tick,
+// per ModelDeployment, to tell whether traffic arrived in between. It lives
+// in memory only: after an operator restart the first tick has nothing to
+// compare against, so traffic shows only through running and waiting
+// requests until the second tick, which at worst delays scale to zero by one
+// interval.
+type requestCounters struct {
+	mu sync.Mutex
+	m  map[types.NamespacedName]map[types.UID]float64
+}
+
+func (c *requestCounters) get(key types.NamespacedName) map[types.UID]float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.m[key]
+}
+
+// set replaces the counters of key, which drops pods that are gone.
+func (c *requestCounters) set(key types.NamespacedName, counters map[types.UID]float64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[types.NamespacedName]map[types.UID]float64{}
+	}
+	c.m[key] = counters
+}
+
+func (c *requestCounters) forget(key types.NamespacedName) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.m, key)
+}
+
+// scalingEnabled reports whether the replica count of md can change. The
+// API server defaults spec.scaling to minReplicas = maxReplicas = 1, a fixed
+// count that needs no scraping.
+func scalingEnabled(md *servingv1alpha1.ModelDeployment) bool {
+	p := scalingPolicy(md)
+	return p.MinReplicas == 0 || p.MaxReplicas > p.MinReplicas
+}
+
+func (r *ModelDeploymentReconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *ModelDeploymentReconciler) scaleInterval() time.Duration {
+	if r.ScaleInterval > 0 {
+		return r.ScaleInterval
+	}
+	return DefaultScaleInterval
+}
+
+func (r *ModelDeploymentReconciler) metricsSource() MetricsSource {
+	if r.Metrics != nil {
+		return r.Metrics
+	}
+	return defaultMetricsSource
+}
+
+func int32Value(p *int32, def int32) int32 {
+	if p == nil {
+		return def
+	}
+	return *p
+}
+
+func scalingPolicy(md *servingv1alpha1.ModelDeployment) scaler.Policy {
+	s := md.Spec.Scaling
+	if s == nil {
+		s = &servingv1alpha1.ScalingSpec{}
+	}
+	// The fallbacks match the CRD defaults, for objects stored before a
+	// default existed.
+	p := scaler.Policy{
+		MinReplicas:            int32Value(s.MinReplicas, 1),
+		MaxReplicas:            int32Value(s.MaxReplicas, 1),
+		TargetQueueDepth:       int32Value(s.TargetQueueDepth, 5),
+		MaxKVCacheUsagePercent: int32Value(s.MaxKVCacheUsagePercent, 80),
+		ScaleToZeroAfter:       15 * time.Minute,
+	}
+	if s.ScaleToZeroAfter != nil {
+		p.ScaleToZeroAfter = s.ScaleToZeroAfter.Duration
+	}
+	return p
+}
+
+func scalerState(st *servingv1alpha1.ScalingStatus) scaler.State {
+	if st == nil {
+		return scaler.State{}
+	}
+	return scaler.State{LastTrafficTime: st.LastTrafficTime.Time, BelowSince: st.BelowSince.Time}
+}
+
+func podReady(pod *corev1.Pod) bool {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// scrapeStable scrapes the ready stable pods of md and returns how many there are.
+func (r *ModelDeploymentReconciler) scrapeStable(
+	ctx context.Context, md *servingv1alpha1.ModelDeployment, p hafenruntime.Profile,
+) ([]podScrape, int32, error) {
+	pods := &corev1.PodList{}
+	if err := r.List(ctx, pods, client.InNamespace(md.Namespace),
+		client.MatchingLabels(selectorLabels(md, versionStable))); err != nil {
+		return nil, 0, fmt.Errorf("list stable pods of %s/%s: %w", md.Namespace, md.Name, err)
+	}
+	var ready int32
+	var targets []metrics.Target
+	var uids []types.UID
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		// A pod that is not ready, such as one still loading or crash
+		// looping, has no load to report; scraping it would only turn its
+		// failures into partial data that blocks scale down.
+		if !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodRunning || pod.Status.PodIP == "" || !podReady(pod) {
+			continue
+		}
+		ready++
+		targets = append(targets, metrics.Target{
+			Name: pod.Name,
+			URL:  "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(int(p.Port))) + p.MetricsPath,
+		})
+		uids = append(uids, pod.UID)
+	}
+	if len(targets) == 0 {
+		return nil, ready, nil
+	}
+	results := r.metricsSource().ScrapeAll(ctx, targets, scrapeConcurrency)
+	scrapes := make([]podScrape, len(results))
+	log := logf.FromContext(ctx)
+	for i, res := range results {
+		scrapes[i] = podScrape{uid: uids[i], sample: res.Sample, err: res.Err}
+		if res.Err != nil {
+			log.Info("Failed to scrape ready model pod, deciding without it", "pod", res.Target.Name, "error", res.Err.Error())
+		}
+	}
+	return scrapes, ready, nil
+}
+
+// reconcileScaling scrapes the stable pods, decides the replica count and
+// applies it to dep. It records the outcome in obs.scaling.
+func (r *ModelDeploymentReconciler) reconcileScaling(
+	ctx context.Context, md *servingv1alpha1.ModelDeployment, dep *appsv1.Deployment, p hafenruntime.Profile, obs *observed,
+) error {
+	key := client.ObjectKeyFromObject(md)
+	scrapes, ready, err := r.scrapeStable(ctx, md, p)
+	if err != nil {
+		return err
+	}
+	sig := buildSignals(scrapes, metricNames(md.Spec.Runtime, p.Metrics), metricFilter(md), r.counters.get(key))
+
+	signals := sig.signals
+	signals.Replicas = deploymentReplicas(dep)
+	signals.ReadyReplicas = ready
+	if r.Pending != nil {
+		pending, err := r.Pending.Pending(ctx, key)
+		if err != nil {
+			logf.FromContext(ctx).Info("Failed to read router pending requests, deciding without them", "error", err.Error())
+		} else {
+			signals.RouterPending = pending
+		}
+	}
+
+	prev := md.Status.Scaling
+	state := scalerState(prev)
+	now := r.now()
+	policy := scalingPolicy(md)
+	decision := scaler.Decide(policy, signals, state, now)
+	if r.Pending == nil && decision.Replicas == 0 {
+		// Without the router's pending count nothing can bring the model
+		// back from zero, so zero is never chosen.
+		floor := max(policy.MinReplicas, 1)
+		change := fmt.Sprintf("replicas stay at %d", floor)
+		if signals.Replicas != floor {
+			change = fmt.Sprintf("replicas %d -> %d", signals.Replicas, floor)
+		}
+		decision = scaler.Decision{
+			Replicas: floor,
+			Reason:   reasonNoPendingSource,
+			Message:  fmt.Sprintf("not scaling to zero without a router pending source to scale back, %s", change),
+			State:    decision.State,
+		}
+	}
+	if sig.failed > 0 && decision.Replicas < signals.Replicas {
+		// The pods that did not answer may be the busy ones, so a lower
+		// count could be wrong. Scaling up stays allowed: the pods that did
+		// answer already prove the demand.
+		held := decision.State
+		held.BelowSince = state.BelowSince
+		decision = scaler.Decision{
+			Replicas: signals.Replicas,
+			Reason:   reasonPartialScrape,
+			Message: fmt.Sprintf("scrape failed for %d of %d ready pods, not scaling down on partial data, replicas stay at %d",
+				sig.failed, len(scrapes), signals.Replicas),
+			State: held,
+		}
+	}
+
+	st := &servingv1alpha1.ScalingStatus{
+		DesiredReplicas: new(decision.Replicas),
+		LastTrafficTime: statusTime(decision.State.LastTrafficTime),
+		BelowSince:      statusTime(decision.State.BelowSince),
+		LastDecision:    servingv1alpha1.ScalingDecision{Reason: string(decision.Reason), Message: decision.Message},
+	}
+	if prev != nil {
+		st.LastScaleTime = prev.LastScaleTime
+	}
+	obs.scaling = st
+
+	from := signals.Replicas
+	if decision.Replicas == from {
+		r.counters.set(key, sig.counters)
+		return nil
+	}
+	dep.Spec.Replicas = new(decision.Replicas)
+	if err := r.Update(ctx, dep); err != nil {
+		return fmt.Errorf("scale deployment %s/%s to %d: %w", dep.Namespace, dep.Name, decision.Replicas, err)
+	}
+	// Counters are kept only once the tick is applied, so a failed update
+	// does not swallow the traffic the retry should see.
+	r.counters.set(key, sig.counters)
+	st.LastScaleTime = statusTime(now)
+	r.eventf(md, dep, corev1.EventTypeNormal, scaleEventReason(from, decision.Replicas), actionScale, "%s", decision.Message)
+	logf.FromContext(ctx).Info("Scaled model Deployment", "deployment", dep.Name, "from", from, "to", decision.Replicas,
+		"reason", decision.Reason, "waiting", signals.Waiting, "running", signals.Running,
+		"maxKVCachePercent", signals.MaxKVCachePercent, "routerPending", signals.RouterPending)
+	return nil
+}
+
+// statusTime cuts t to the whole seconds a metav1.Time keeps when stored, so
+// a recomputed status equals the stored one and an unchanged state writes
+// nothing.
+func statusTime(t time.Time) metav1.Time {
+	if t.IsZero() {
+		return metav1.Time{}
+	}
+	return metav1.NewTime(t.Truncate(time.Second))
+}
+
+func scaleEventReason(from, to int32) string {
+	switch {
+	case to == 0:
+		return eventScaledToZero
+	case from == 0:
+		return eventScaledFromZero
+	case to > from:
+		return eventScaledUp
+	default:
+		return eventScaledDown
+	}
+}

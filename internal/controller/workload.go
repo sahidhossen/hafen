@@ -85,15 +85,16 @@ func versionLabels(md *servingv1alpha1.ModelDeployment, version string) map[stri
 	return labels
 }
 
-// desiredReplicas returns the replica count for a new Deployment. The live
-// count is ignored for now; once the scaler (#27) owns replicas it should be
-// kept whenever it is set.
-func desiredReplicas(md *servingv1alpha1.ModelDeployment, _ *int32) int32 {
-	var minReplicas int32 = 1
-	if s := md.Spec.Scaling; s != nil && s.MinReplicas != nil {
-		minReplicas = *s.MinReplicas
+// desiredReplicas returns the replica count to write to dep. With scaling
+// on, the scaler owns the count of an existing Deployment, so its live value
+// is kept; reconcileScaling changes it. A new Deployment, or one without
+// scaling, runs minReplicas but at least one pod, so the model loads and the
+// scaler has a pod to measure.
+func desiredReplicas(md *servingv1alpha1.ModelDeployment, dep *appsv1.Deployment) int32 {
+	if scalingEnabled(md) && !dep.CreationTimestamp.IsZero() && dep.Spec.Replicas != nil {
+		return *dep.Spec.Replicas
 	}
-	return max(minReplicas, 1)
+	return max(scalingPolicy(md).MinReplicas, 1)
 }
 
 // startupFailureThreshold lets a pod take up to coldStartTimeout to load the

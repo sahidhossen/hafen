@@ -482,6 +482,47 @@ spec:
                 - RolledBack
                 - Failed
                 type: string
+              scaling:
+                description: |-
+                  scaling is the autoscaler's last decision and the state it keeps
+                  between ticks. It is set while the replica count can change, that is
+                  while minReplicas is 0 or below maxReplicas.
+                properties:
+                  belowSince:
+                    description: |-
+                      belowSince is since when demand has stayed below the current replica
+                      count. It is unset when demand is not below.
+                    format: date-time
+                    type: string
+                  desiredReplicas:
+                    description: desiredReplicas is the stable replica count the autoscaler
+                      asked for last.
+                    format: int32
+                    type: integer
+                  lastDecision:
+                    description: lastDecision is the outcome of the last autoscaler
+                      tick.
+                    properties:
+                      message:
+                        description: message explains the decision with the numbers
+                          behind it.
+                        type: string
+                      reason:
+                        description: |-
+                          reason is the rule that decided the replica count, for example ScaleUp,
+                          ScaleDown, ScaleToZero, ScaleFromZero, Clamp or Hold.
+                        type: string
+                    type: object
+                  lastScaleTime:
+                    description: lastScaleTime is when the autoscaler last changed
+                      the replica count.
+                    format: date-time
+                    type: string
+                  lastTrafficTime:
+                    description: lastTrafficTime is when traffic was last seen.
+                    format: date-time
+                    type: string
+                type: object
               stable:
                 description: stable reports the pods of the stable version.
                 properties:

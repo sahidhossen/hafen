@@ -363,6 +363,43 @@ type LastRolloutStatus struct {
 	Time metav1.Time `json:"time,omitzero"`
 }
 
+// ScalingDecision is the outcome of one autoscaler tick.
+type ScalingDecision struct {
+	// reason is the rule that decided the replica count, for example ScaleUp,
+	// ScaleDown, ScaleToZero, ScaleFromZero, Clamp or Hold.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+
+	// message explains the decision with the numbers behind it.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
+// ScalingStatus is what the autoscaler decided last and what it remembers
+// between ticks. It lives in the status so it survives operator restarts.
+type ScalingStatus struct {
+	// desiredReplicas is the stable replica count the autoscaler asked for last.
+	// +optional
+	DesiredReplicas *int32 `json:"desiredReplicas,omitempty"`
+
+	// lastScaleTime is when the autoscaler last changed the replica count.
+	// +optional
+	LastScaleTime metav1.Time `json:"lastScaleTime,omitzero"`
+
+	// lastTrafficTime is when traffic was last seen.
+	// +optional
+	LastTrafficTime metav1.Time `json:"lastTrafficTime,omitzero"`
+
+	// belowSince is since when demand has stayed below the current replica
+	// count. It is unset when demand is not below.
+	// +optional
+	BelowSince metav1.Time `json:"belowSince,omitzero"`
+
+	// lastDecision is the outcome of the last autoscaler tick.
+	// +optional
+	LastDecision ScalingDecision `json:"lastDecision,omitzero"`
+}
+
 // ModelDeploymentStatus defines the observed state of ModelDeployment.
 type ModelDeploymentStatus struct {
 	// phase is a short summary of the deployment state.
@@ -398,6 +435,12 @@ type ModelDeploymentStatus struct {
 	// lastRollout records the outcome of the most recent rollout.
 	// +optional
 	LastRollout *LastRolloutStatus `json:"lastRollout,omitempty"`
+
+	// scaling is the autoscaler's last decision and the state it keeps
+	// between ticks. It is set while the replica count can change, that is
+	// while minReplicas is 0 or below maxReplicas.
+	// +optional
+	Scaling *ScalingStatus `json:"scaling,omitempty"`
 }
 
 // +kubebuilder:object:root=true

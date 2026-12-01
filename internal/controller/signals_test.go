@@ -1,0 +1,160 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/types"
+
+	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
+	"github.com/sahidhossen/hafen/internal/metrics"
+	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
+	"github.com/sahidhossen/hafen/internal/scaler"
+)
+
+// vllmLoad is what a fake vLLM pod reports for one model.
+type vllmLoad struct {
+	waiting, running, kv, requests float64
+}
+
+// vllmSample builds the sample a vLLM pod serving model would return. A
+// second model on the same server shows that the filter applies.
+func vllmSample(model string, l vllmLoad) metrics.Sample {
+	text := fmt.Sprintf(`vllm:num_requests_waiting{model_name=%[1]q} %[2]g
+vllm:num_requests_waiting{model_name="other"} 100
+vllm:num_requests_running{model_name=%[1]q} %[3]g
+vllm:kv_cache_usage_perc{model_name=%[1]q} %[4]g
+vllm:request_success_total{model_name=%[1]q,finished_reason="stop"} %[5]g
+vllm:request_success_total{model_name="other",finished_reason="stop"} 1000
+`, model, l.waiting, l.running, l.kv, l.requests)
+	s, err := metrics.Parse([]byte(text), "")
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+func TestMetricNames(t *testing.T) {
+	vllm := metricNames(servingv1alpha1.RuntimeVLLM, hafenruntime.MetricNames{
+		QueueDepth: "custom:waiting", KVCacheUsage: hafenruntime.VLLMKVCacheMetric,
+	})
+	want := metrics.VLLMNames()
+	want.Waiting = "custom:waiting"
+	if vllm != want {
+		t.Errorf("vllm names = %+v, want %+v", vllm, want)
+	}
+
+	custom := metricNames(servingv1alpha1.RuntimeCustom, hafenruntime.MetricNames{QueueDepth: "queue"})
+	if custom != (metrics.Names{Waiting: "queue"}) {
+		t.Errorf("custom names = %+v, want only the queue depth", custom)
+	}
+}
+
+func TestBuildSignals(t *testing.T) {
+	const model = "llama"
+	names := metrics.VLLMNames()
+	filter := metrics.Filter{"model_name": model}
+	errScrape := errors.New("connection refused")
+	pod := func(uid string, l vllmLoad) podScrape {
+		return podScrape{uid: types.UID(uid), sample: vllmSample(model, l)}
+	}
+
+	tests := []struct {
+		name         string
+		scrapes      []podScrape
+		prev         map[types.UID]float64
+		want         scaler.Signals
+		wantCounters map[types.UID]float64
+		wantFailed   int
+	}{
+		{
+			name:         "no pods",
+			wantCounters: map[types.UID]float64{},
+		},
+		{
+			name: "sums queues and takes the fullest cache",
+			scrapes: []podScrape{
+				pod("a", vllmLoad{waiting: 4, running: 2, kv: 0.5, requests: 10}),
+				pod("b", vllmLoad{waiting: 3, running: 1, kv: 0.91, requests: 7}),
+			},
+			prev:         map[types.UID]float64{"a": 10, "b": 7},
+			want:         scaler.Signals{Waiting: 7, Running: 3, MaxKVCachePercent: 91, TrafficSeen: true},
+			wantCounters: map[types.UID]float64{"a": 10, "b": 7},
+		},
+		{
+			name:         "idle pod with unchanged counter",
+			scrapes:      []podScrape{pod("a", vllmLoad{requests: 10})},
+			prev:         map[types.UID]float64{"a": 10},
+			wantCounters: map[types.UID]float64{"a": 10},
+		},
+		{
+			name:         "counter rose between ticks",
+			scrapes:      []podScrape{pod("a", vllmLoad{requests: 12})},
+			prev:         map[types.UID]float64{"a": 10},
+			want:         scaler.Signals{TrafficSeen: true},
+			wantCounters: map[types.UID]float64{"a": 12},
+		},
+		{
+			name:         "counter reset with new requests",
+			scrapes:      []podScrape{pod("a", vllmLoad{requests: 2})},
+			prev:         map[types.UID]float64{"a": 10},
+			want:         scaler.Signals{TrafficSeen: true},
+			wantCounters: map[types.UID]float64{"a": 2},
+		},
+		{
+			name:         "counter reset to zero",
+			scrapes:      []podScrape{pod("a", vllmLoad{})},
+			prev:         map[types.UID]float64{"a": 10},
+			wantCounters: map[types.UID]float64{"a": 0},
+		},
+		{
+			name:         "first sight of a pod is not traffic",
+			scrapes:      []podScrape{pod("new", vllmLoad{requests: 50})},
+			wantCounters: map[types.UID]float64{"new": 50},
+		},
+		{
+			name: "failed pod is counted and keeps its counter",
+			scrapes: []podScrape{
+				pod("a", vllmLoad{waiting: 2, requests: 10}),
+				{uid: "b", err: errScrape},
+				{uid: "c", err: errScrape},
+			},
+			prev:         map[types.UID]float64{"a": 10, "b": 4, "gone": 9},
+			want:         scaler.Signals{Waiting: 2, TrafficSeen: true},
+			wantCounters: map[types.UID]float64{"a": 10, "b": 4},
+			wantFailed:   2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildSignals(tt.scrapes, names, filter, tt.prev)
+			if got.signals != tt.want {
+				t.Errorf("signals = %+v, want %+v", got.signals, tt.want)
+			}
+			if !maps.Equal(got.counters, tt.wantCounters) {
+				t.Errorf("counters = %v, want %v", got.counters, tt.wantCounters)
+			}
+			if got.failed != tt.wantFailed {
+				t.Errorf("failed = %d, want %d", got.failed, tt.wantFailed)
+			}
+		})
+	}
+}

@@ -191,6 +191,7 @@ _Appears in:_
 | `canary` _[VersionStatus](#versionstatus)_ | canary reports the pods of the canary version, when a rollout is running. |  | Optional: \{\} <br /> |
 | `traffic` _[TrafficStatus](#trafficstatus)_ | traffic is the current split between stable and canary. |  | Optional: \{\} <br /> |
 | `lastRollout` _[LastRolloutStatus](#lastrolloutstatus)_ | lastRollout records the outcome of the most recent rollout. |  | Optional: \{\} <br /> |
+| `scaling` _[ScalingStatus](#scalingstatus)_ | scaling is the autoscaler's last decision and the state it keeps<br />between ticks. It is set while the replica count can change, that is<br />while minReplicas is 0 or below maxReplicas. |  | Optional: \{\} <br /> |
 
 
 #### ModelSource
@@ -304,6 +305,23 @@ _Appears in:_
 | `custom` | RuntimeCustom runs a user-supplied image that follows the runtime contract.<br /> |
 
 
+#### ScalingDecision
+
+
+
+ScalingDecision is the outcome of one autoscaler tick.
+
+
+
+_Appears in:_
+- [ScalingStatus](#scalingstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `reason` _string_ | reason is the rule that decided the replica count, for example ScaleUp,<br />ScaleDown, ScaleToZero, ScaleFromZero, Clamp or Hold. |  | Optional: \{\} <br /> |
+| `message` _string_ | message explains the decision with the numbers behind it. |  | Optional: \{\} <br /> |
+
+
 #### ScalingSpec
 
 
@@ -323,6 +341,27 @@ _Appears in:_
 | `maxKvCacheUsagePercent` _integer_ | maxKvCacheUsagePercent is the KV cache usage, in percent, above which the<br />operator adds a replica. | 80 | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `scaleToZeroAfter` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | scaleToZeroAfter is how long a deployment must see no traffic before it<br />scales to zero. Only used when minReplicas is 0. | 15m | Optional: \{\} <br /> |
 | `coldStartTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | coldStartTimeout is how long the router holds a request while a pod starts<br />from zero before it answers 503. | 180s | Optional: \{\} <br /> |
+
+
+#### ScalingStatus
+
+
+
+ScalingStatus is what the autoscaler decided last and what it remembers
+between ticks. It lives in the status so it survives operator restarts.
+
+
+
+_Appears in:_
+- [ModelDeploymentStatus](#modeldeploymentstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `desiredReplicas` _integer_ | desiredReplicas is the stable replica count the autoscaler asked for last. |  | Optional: \{\} <br /> |
+| `lastScaleTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastScaleTime is when the autoscaler last changed the replica count. |  | Optional: \{\} <br /> |
+| `lastTrafficTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastTrafficTime is when traffic was last seen. |  | Optional: \{\} <br /> |
+| `belowSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | belowSince is since when demand has stayed below the current replica<br />count. It is unset when demand is not below. |  | Optional: \{\} <br /> |
+| `lastDecision` _[ScalingDecision](#scalingdecision)_ | lastDecision is the outcome of the last autoscaler tick. |  | Optional: \{\} <br /> |
 
 
 #### TrafficStatus
