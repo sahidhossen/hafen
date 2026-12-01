@@ -74,6 +74,8 @@ jobs:
         run: make docker-build-mock MOCK_IMG=hafen-mock:ci
       - name: Build router image
         run: make docker-build-router ROUTER_IMG=hafen-router:ci
+      - name: Build load tester image
+        run: make docker-build-loadtest LOADTEST_IMG=hafen-loadtest:ci
 
   e2e:
     name: e2e on kind

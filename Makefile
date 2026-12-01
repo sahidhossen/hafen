@@ -4,6 +4,8 @@ IMG ?= controller:latest
 MOCK_IMG ?= hafen-mock:dev
 # ROUTER_IMG is the image for the shared OpenAI-compatible router.
 ROUTER_IMG ?= hafen-router:dev
+# LOADTEST_IMG is the image for the load tester the e2e tests run in cluster.
+LOADTEST_IMG ?= hafen-loadtest:dev
 # YEAR is the copyright year in generated file headers. It is fixed so
 # regenerating code in a later year does not change existing files.
 YEAR ?= 2026
@@ -117,6 +119,10 @@ docker-build-mock: ## Build docker image with the mock model server.
 docker-build-router: ## Build docker image with the router.
 	$(CONTAINER_TOOL) build -f cmd/router/Dockerfile -t ${ROUTER_IMG} .
 
+.PHONY: docker-build-loadtest
+docker-build-loadtest: ## Build docker image with the load tester.
+	$(CONTAINER_TOOL) build -f cmd/loadtest/Dockerfile -t ${LOADTEST_IMG} .
+
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
@@ -200,8 +206,8 @@ KIND_IMG ?= hafen-operator:dev
 kind-load dev: IMG = $(KIND_IMG)
 
 .PHONY: kind-load
-kind-load: kind docker-build docker-build-mock docker-build-router ## Build the operator, mock and router images and load them into the kind cluster.
-	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(IMG)" "$(MOCK_IMG)" "$(ROUTER_IMG)"
+kind-load: kind docker-build docker-build-mock docker-build-router docker-build-loadtest ## Build the operator, mock, router and load tester images and load them into the kind cluster.
+	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(IMG)" "$(MOCK_IMG)" "$(ROUTER_IMG)" "$(LOADTEST_IMG)"
 
 .PHONY: dev
 dev: kind-up kind-load deploy ## Entry point for kind: create the cluster, build and load images, deploy the operator and router.
