@@ -1,0 +1,7 @@
+processor:
+  ignoreTypes:
+    - "ModelDeploymentList$"
+  ignoreFields:
+    - "TypeMeta$"
+render:
+  kubernetesVersion: "1.37"

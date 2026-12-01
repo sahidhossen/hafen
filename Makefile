@@ -78,13 +78,17 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	"$(GOLANGCI_LINT)" config verify
 
+.PHONY: docs-crd
+docs-crd: crd-ref-docs ## Generate the CRD reference in docs/crd-reference.md.
+	"$(CRD_REF_DOCS)" --source-path=./api --config=hack/crd-ref-docs.yaml --renderer=markdown --output-path=docs/crd-reference.md
+
 .PHONY: tidy
 tidy: ## Run go mod tidy.
 	go mod tidy
 
 .PHONY: verify
-verify: manifests generate fmt tidy ## Fail if generated code, manifests, formatting or go.mod are out of date.
-	@if [ -n "$$(git status --porcelain)" ]; then git status --short; echo "Run 'make manifests generate fmt tidy' and commit the result."; exit 1; fi
+verify: manifests generate docs-crd fmt tidy ## Fail if generated code, manifests, formatting or go.mod are out of date.
+	@if [ -n "$$(git status --porcelain)" ]; then git status --short; echo "Run 'make manifests generate docs-crd fmt tidy' and commit the result."; exit 1; fi
 
 ##@ Build
 
@@ -211,6 +215,7 @@ KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
+CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
@@ -227,6 +232,7 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
 GOLANGCI_LINT_VERSION ?= v2.15.0
+CRD_REF_DOCS_VERSION ?= v0.3.0
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -249,6 +255,11 @@ setup-envtest: envtest ## Download the binaries required for ENVTEST in the loca
 envtest: $(ENVTEST) ## Download setup-envtest locally if necessary.
 $(ENVTEST): $(LOCALBIN)
 	$(call go-install-tool,$(ENVTEST),sigs.k8s.io/controller-runtime/tools/setup-envtest,$(ENVTEST_VERSION))
+
+.PHONY: crd-ref-docs
+crd-ref-docs: $(CRD_REF_DOCS) ## Download crd-ref-docs locally if necessary.
+$(CRD_REF_DOCS): $(LOCALBIN)
+	$(call go-install-tool,$(CRD_REF_DOCS),github.com/elastic/crd-ref-docs,$(CRD_REF_DOCS_VERSION))
 
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
