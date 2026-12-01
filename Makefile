@@ -75,6 +75,14 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	"$(GOLANGCI_LINT)" config verify
 
+.PHONY: tidy
+tidy: ## Run go mod tidy.
+	go mod tidy
+
+.PHONY: verify
+verify: manifests generate fmt tidy ## Fail if generated code, manifests, formatting or go.mod are out of date.
+	@if [ -n "$$(git status --porcelain)" ]; then git status --short; echo "Run 'make manifests generate fmt tidy' and commit the result."; exit 1; fi
+
 ##@ Build
 
 .PHONY: build

@@ -28,3 +28,12 @@ go.work
 
 # Kubeconfig might contain secrets
 *.kubeconfig
+
+# Local environment and OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Build output
+dist/
