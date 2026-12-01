@@ -69,12 +69,13 @@ type ModelDeploymentReconciler struct {
 // The reconciler never writes a ModelDeployment's spec or metadata, only its
 // status. The finalizers update lets it set blockOwnerDeletion on owner
 // references when the OwnerReferencesPermissionEnforcement admission plugin is on.
+// Deployments and Services are deleted only to remove a canary that left the spec.
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments,verbs=get;list;watch
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/status,verbs=update
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -125,6 +126,7 @@ func (r *ModelDeploymentReconciler) reconcileWorkload(
 	for _, step := range []func(context.Context, *servingv1alpha1.ModelDeployment, *observed) error{
 		r.reconcileWeightCache,
 		r.reconcileStable,
+		r.reconcileCanary,
 	} {
 		if err := step(ctx, md, obs); err != nil {
 			return err

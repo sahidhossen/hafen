@@ -68,6 +68,21 @@ func TestCompute(t *testing.T) {
 			want: Result{Phase: servingv1alpha1.PhaseReady},
 		},
 		{
+			name: "canary next to a serving stable",
+			in:   Input{Ready: true, Canary: true, Pods: 1, DesiredPods: 1},
+			want: Result{Phase: servingv1alpha1.PhaseRollingOut},
+		},
+		{
+			name: "rolling out wins over scaling",
+			in:   Input{Ready: true, Canary: true, Pods: 1, DesiredPods: 3},
+			want: Result{Phase: servingv1alpha1.PhaseRollingOut},
+		},
+		{
+			name: "canary next to a loading stable",
+			in:   Input{Canary: true, Pods: 1, DesiredPods: 1},
+			want: Result{Phase: servingv1alpha1.PhaseLoading},
+		},
+		{
 			name: "scaling up while serving",
 			in:   Input{Ready: true, Pods: 1, DesiredPods: 3},
 			want: Result{Phase: servingv1alpha1.PhaseScaling},

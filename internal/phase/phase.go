@@ -29,6 +29,8 @@ type Input struct {
 	// Ready is true when the stable version can serve, including when it is
 	// scaled to zero on purpose.
 	Ready bool
+	// Canary is true while a canary version exists next to the stable one.
+	Canary bool
 	// Failure is true when the last reconcile hit an error that retrying
 	// will not fix, such as a weight cache that cannot grow.
 	Failure bool
@@ -56,11 +58,16 @@ type Result struct {
 	Requeue time.Duration
 }
 
-// Compute returns the phase for in. A version that serves is Scaling while
-// its pod count differs from the desired count and Ready otherwise, even when
-// the reconcile has problems; those show in the conditions instead.
+// Compute returns the phase for in. A version that serves is RollingOut
+// while a canary exists, Scaling while its pod count differs from the desired
+// count and Ready otherwise, even when the reconcile has problems; those show
+// in the conditions instead. A stable version that is not serving yet keeps
+// its own phase during a rollout, since that is what needs attention.
 func Compute(in Input) Result {
 	if in.Ready {
+		if in.Canary {
+			return Result{Phase: servingv1alpha1.PhaseRollingOut}
+		}
 		if in.Pods != in.DesiredPods {
 			return Result{Phase: servingv1alpha1.PhaseScaling}
 		}

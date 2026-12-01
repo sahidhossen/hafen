@@ -38,11 +38,15 @@ const (
 	eventServiceCreated    = "ServiceCreated"
 	eventReconcileFailed   = "ReconcileFailed"
 	eventPhaseChanged      = "PhaseChanged"
+	eventCanaryCreated     = "CanaryCreated"
+	eventCanaryReady       = "CanaryReady"
+	eventCanaryRemoved     = "CanaryRemoved"
 
 	actionCreate    = "Create"
 	actionUpdate    = "Update"
 	actionResize    = "Resize"
 	actionReconcile = "Reconcile"
+	actionDelete    = "Delete"
 
 	// maxEventNoteBytes keeps notes under the 1 KB the events API allows.
 	maxEventNoteBytes = 1000
@@ -89,6 +93,14 @@ func (r *ModelDeploymentReconciler) recordStatusEvents(
 			}
 			r.eventf(md, nil, corev1.EventTypeWarning, reason, actionReconcile, "%s", c.Message)
 		}
+	}
+
+	if previous.Traffic.CanaryWeight == 0 && current.Traffic.CanaryWeight > 0 && current.Canary != nil {
+		c := current.Canary
+		r.eventf(md, nil, corev1.EventTypeNormal, eventCanaryReady, actionReconcile,
+			"canary %s ready with %d/%d replicas, traffic stable %d / canary %d",
+			modelVersion(servingv1alpha1.ModelSource{Source: c.Source, Revision: c.Revision}),
+			c.ReadyReplicas, c.Replicas, current.Traffic.StableWeight, current.Traffic.CanaryWeight)
 	}
 
 	if previous.Phase != current.Phase {

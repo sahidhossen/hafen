@@ -47,6 +47,7 @@ const (
 	defaultRevision = "main"
 
 	versionStable = "stable"
+	versionCanary = "canary"
 
 	containerName = "model-server"
 	portName      = "http"
@@ -86,8 +87,8 @@ func versionLabels(md *servingv1alpha1.ModelDeployment, version string) map[stri
 }
 
 // desiredReplicas returns the replica count to write to dep. With scaling
-// on, the scaler owns the count of an existing Deployment, so its live value
-// is kept; reconcileScaling changes it. A new Deployment, or one without
+// on, the scaler owns the count of an existing stable Deployment, so its live
+// value is kept; reconcileScaling changes it. A new Deployment, or one without
 // scaling, runs minReplicas but at least one pod, so the model loads and the
 // scaler has a pod to measure.
 func desiredReplicas(md *servingv1alpha1.ModelDeployment, dep *appsv1.Deployment) int32 {

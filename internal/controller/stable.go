@@ -37,7 +37,8 @@ func (r *ModelDeploymentReconciler) reconcileStable(ctx context.Context, md *ser
 	if err != nil {
 		return fmt.Errorf("build stable runtime profile for %s/%s: %w", md.Namespace, md.Name, err)
 	}
-	dep, err := r.reconcileDeployment(ctx, md, md.Spec.Model, versionStable, profile)
+	dep, err := r.reconcileDeployment(ctx, md, md.Spec.Model, versionStable, profile,
+		func(dep *appsv1.Deployment) int32 { return desiredReplicas(md, dep) })
 	if err != nil {
 		return err
 	}
@@ -53,7 +54,7 @@ func (r *ModelDeploymentReconciler) reconcileStable(ctx context.Context, md *ser
 
 func (r *ModelDeploymentReconciler) reconcileDeployment(
 	ctx context.Context, md *servingv1alpha1.ModelDeployment, model servingv1alpha1.ModelSource,
-	version string, p hafenruntime.Profile,
+	version string, p hafenruntime.Profile, replicas func(*appsv1.Deployment) int32,
 ) (*appsv1.Deployment, error) {
 	tpl, err := podTemplate(md, model, version, p)
 	if err != nil {
@@ -78,7 +79,7 @@ func (r *ModelDeploymentReconciler) reconcileDeployment(
 		if dep.Spec.Replicas != nil {
 			oldReplicas = *dep.Spec.Replicas
 		}
-		dep.Spec.Replicas = new(desiredReplicas(md, dep))
+		dep.Spec.Replicas = new(replicas(dep))
 		dep.Spec.Strategy = deploymentStrategy(md)
 
 		// The API server fills in defaults on the template, so comparing it
@@ -144,7 +145,11 @@ func (r *ModelDeploymentReconciler) recordDeploymentEvent(
 	replicas := *dep.Spec.Replicas
 	switch result {
 	case controllerutil.OperationResultCreated:
-		r.eventf(md, dep, corev1.EventTypeNormal, eventWorkloadCreated, actionCreate,
+		reason := eventWorkloadCreated
+		if version == versionCanary {
+			reason = eventCanaryCreated
+		}
+		r.eventf(md, dep, corev1.EventTypeNormal, reason, actionCreate,
 			"created %s deployment %s for %s with %d replicas", version, dep.Name, modelVersion(model), replicas)
 	case controllerutil.OperationResultUpdated:
 		newHash := dep.Spec.Template.Annotations[annotationTemplateHash]

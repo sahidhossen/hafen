@@ -111,6 +111,8 @@ flowchart LR
     healthy -- "yes" --> promote["Promote<br/>canary becomes stable"]
 ```
 
+The canary runs one pod next to the stable version, with its own Deployment, Service and `hafen.dev/version: canary` label, so the autoscaler only ever measures and scales stable pods. When the stable version scales to zero, the canary scales to zero with it, so an idle model does not keep a GPU busy. The router holds requests for both versions while the stable version wakes up, and the canary gets its traffic share back once its pod is ready again.
+
 A single breach rolls the canary back, and the status shows `RolledBack` with the metric that failed. A rollback is never retried automatically; changing the canary spec starts a new rollout. On promotion the canary becomes the stable version at 100% of traffic and the old pods scale down.
 
 ## Runtimes

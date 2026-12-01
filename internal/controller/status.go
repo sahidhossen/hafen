@@ -48,10 +48,6 @@ const (
 	reasonCacheResizeFailed  = "CacheResizeFailed"
 
 	reasonColdStartTimeoutExceeded = "ColdStartTimeoutExceeded"
-
-	// stableTrafficWeight is the stable share of traffic while canaries
-	// are not implemented yet.
-	stableTrafficWeight = 100
 )
 
 // observed collects what the reconcile steps saw, so the status can be
@@ -60,6 +56,9 @@ type observed struct {
 	// stable is the stable Deployment as last read or written, nil when the
 	// reconcile failed before reaching it.
 	stable *appsv1.Deployment
+	// canary is the canary Deployment as last read or written, nil when
+	// there is no canary or the reconcile failed before reaching it.
+	canary *appsv1.Deployment
 	// cacheResizeFailure explains why the weight cache cannot grow, empty
 	// when it can.
 	cacheResizeFailure string
@@ -77,7 +76,6 @@ func (r *ModelDeploymentReconciler) computeStatus(
 	gen := md.Generation
 	st.ObservedGeneration = gen
 	st.Endpoint = r.RouterEndpoint
-	st.Traffic = servingv1alpha1.TrafficStatus{StableWeight: stableTrafficWeight}
 
 	degraded := metav1.Condition{
 		Type: conditionDegraded, Status: metav1.ConditionFalse,
@@ -103,13 +101,7 @@ func (r *ModelDeploymentReconciler) computeStatus(
 	desired := st.Stable.Replicas
 	if dep := obs.stable; dep != nil {
 		desired = deploymentReplicas(dep)
-		tpl := dep.Spec.Template.Annotations
-		st.Stable = servingv1alpha1.VersionStatus{
-			Source:        tpl[annotationModelSource],
-			Revision:      tpl[annotationModelRevision],
-			Replicas:      dep.Status.Replicas,
-			ReadyReplicas: dep.Status.ReadyReplicas,
-		}
+		st.Stable = versionStatus(dep)
 		setCondition(&st.Conditions, readyCondition(dep), gen, now)
 
 		// A spec change starts a new wait for ready pods, so a version that
@@ -122,6 +114,18 @@ func (r *ModelDeploymentReconciler) computeStatus(
 		setCondition(&st.Conditions, progressing, gen, now)
 	}
 
+	switch {
+	case !canaryEnabled(md):
+		st.Canary = nil
+	case obs.canary != nil:
+		st.Canary = new(versionStatus(obs.canary))
+	case st.Canary != nil:
+		// Without a fresh look at the canary its pods cannot be trusted to
+		// serve, so it gets no traffic until the next successful read.
+		st.Canary.ReadyReplicas = 0
+	}
+	st.Traffic = trafficSplit(md, st.Canary)
+
 	// Progressing turns true whenever the Deployment changes and stays true
 	// until every pod is ready, so its transition time is when the current
 	// wait for ready pods began.
@@ -132,6 +136,7 @@ func (r *ModelDeploymentReconciler) computeStatus(
 	timeout := coldStartTimeout(md)
 	res := phase.Compute(phase.Input{
 		Ready:            meta.IsStatusConditionTrue(st.Conditions, conditionReady),
+		Canary:           st.Canary != nil,
 		Failure:          obs.cacheResizeFailure != "" || (reconcileErr != nil && !isTransient(reconcileErr)),
 		Pods:             st.Stable.Replicas,
 		DesiredPods:      desired,
@@ -158,6 +163,18 @@ func isTransient(err error) bool {
 	return apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) || apierrors.IsTooManyRequests(err) ||
 		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) || apierrors.IsUnexpectedServerError(err) ||
 		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// versionStatus reports the model a Deployment's live template serves, not
+// what the spec asks for, so a pending template change does not show early.
+func versionStatus(dep *appsv1.Deployment) servingv1alpha1.VersionStatus {
+	tpl := dep.Spec.Template.Annotations
+	return servingv1alpha1.VersionStatus{
+		Source:        tpl[annotationModelSource],
+		Revision:      tpl[annotationModelRevision],
+		Replicas:      dep.Status.Replicas,
+		ReadyReplicas: dep.Status.ReadyReplicas,
+	}
 }
 
 func deploymentReplicas(dep *appsv1.Deployment) int32 {
