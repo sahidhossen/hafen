@@ -42,6 +42,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
+	"github.com/sahidhossen/hafen/internal/logging"
 	"github.com/sahidhossen/hafen/internal/router"
 )
 
@@ -62,7 +63,7 @@ func main() {
 		"The largest request body the proxy accepts, in bytes.")
 	flag.IntVar(&maxPending, "max-pending-per-model", router.DefaultMaxPendingPerModel,
 		"The most requests held for one model while it scales up from zero. Further requests get 503.")
-	opts := zap.Options{}
+	opts := logging.Options()
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 

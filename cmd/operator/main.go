@@ -43,6 +43,7 @@ import (
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 	"github.com/sahidhossen/hafen/internal/controller"
+	"github.com/sahidhossen/hafen/internal/logging"
 	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
 	"github.com/sahidhossen/hafen/internal/scaler"
 	// +kubebuilder:scaffold:imports
@@ -94,9 +95,7 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
-	opts := zap.Options{
-		Development: true,
-	}
+	opts := logging.Options()
 	flag.StringVar(&routerEndpoint, "router-endpoint", "http://hafen-router.hafen-system.svc/v1",
 		"The OpenAI-compatible URL of the shared router, reported as the endpoint of every ModelDeployment.")
 	flag.StringVar(&routerNamespace, "router-namespace", controller.DefaultRouterNamespace,
