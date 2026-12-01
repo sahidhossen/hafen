@@ -125,6 +125,14 @@ func (r *ModelDeploymentReconciler) reconcileWeightCache(ctx context.Context, md
 		return fmt.Errorf("reconcile weight cache pvc %s/%s: %w", md.Namespace, pvc.Name, err)
 	}
 	obs.cacheResizeFailure = resizeFailure(pvc)
+	switch {
+	case result == controllerutil.OperationResultCreated:
+		r.eventf(md, pvc, corev1.EventTypeNormal, eventCacheCreated, actionCreate,
+			"created pvc %s (%s)", pvc.Name, size.String())
+	case result == controllerutil.OperationResultUpdated && !growFrom.IsZero():
+		r.eventf(md, pvc, corev1.EventTypeNormal, eventCacheResized, actionResize,
+			"resized pvc %s from %s to %s", pvc.Name, growFrom.String(), size.String())
+	}
 	if result != controllerutil.OperationResultNone {
 		log.Info("Reconciled weight cache PVC", "pvc", pvc.Name, "operation", result,
 			"size", size.String(), "accessMode", mode)

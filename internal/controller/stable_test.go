@@ -94,7 +94,7 @@ var _ = Describe("Stable Deployment and Service", func() {
 	}
 
 	BeforeEach(func() {
-		reconciler = &ModelDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		reconciler, _ = newTestReconciler()
 	})
 
 	It("builds a GPU vLLM Deployment and its Service", func() {

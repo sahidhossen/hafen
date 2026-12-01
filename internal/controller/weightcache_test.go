@@ -94,7 +94,7 @@ var _ = Describe("Weight cache PVC", func() {
 	}
 
 	BeforeEach(func() {
-		reconciler = &ModelDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		reconciler, _ = newTestReconciler()
 	})
 
 	It("creates the PVC with defaults, labels and an owner reference", func() {

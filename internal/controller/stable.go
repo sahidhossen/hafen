@@ -55,6 +55,8 @@ func (r *ModelDeploymentReconciler) reconcileDeployment(
 	}
 
 	dep := &appsv1.Deployment{Name: versionName(md, version), Namespace: md.Namespace}
+	var oldHash string
+	var oldReplicas int32
 	result, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		if dep.Labels == nil {
 			dep.Labels = map[string]string{}
@@ -65,6 +67,10 @@ func (r *ModelDeploymentReconciler) reconcileDeployment(
 		}
 		if dep.CreationTimestamp.IsZero() {
 			dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorLabels(md, version)}
+		}
+		oldHash = dep.Spec.Template.Annotations[annotationTemplateHash]
+		if dep.Spec.Replicas != nil {
+			oldReplicas = *dep.Spec.Replicas
 		}
 		dep.Spec.Replicas = new(desiredReplicas(md, dep.Spec.Replicas))
 		dep.Spec.Strategy = deploymentStrategy(md)
@@ -81,6 +87,7 @@ func (r *ModelDeploymentReconciler) reconcileDeployment(
 	if err != nil {
 		return nil, fmt.Errorf("reconcile deployment %s/%s: %w", md.Namespace, dep.Name, err)
 	}
+	r.recordDeploymentEvent(md, dep, result, model, version, oldHash, oldReplicas)
 	if result != controllerutil.OperationResultNone {
 		logf.FromContext(ctx).Info("Reconciled model Deployment", "deployment", dep.Name, "operation", result,
 			"version", version, "image", p.Image, "replicas", *dep.Spec.Replicas,
@@ -112,8 +119,36 @@ func (r *ModelDeploymentReconciler) reconcileService(ctx context.Context, md *se
 	if err != nil {
 		return fmt.Errorf("reconcile service %s/%s: %w", md.Namespace, svc.Name, err)
 	}
+	if result == controllerutil.OperationResultCreated {
+		r.eventf(md, svc, corev1.EventTypeNormal, eventServiceCreated, actionCreate,
+			"created service %s on port %d for the %s version", svc.Name, servicePort, version)
+	}
 	if result != controllerutil.OperationResultNone {
 		logf.FromContext(ctx).Info("Reconciled model Service", "service", svc.Name, "operation", result, "version", version)
 	}
 	return nil
+}
+
+// recordDeploymentEvent reports a created Deployment, or an updated one whose
+// pods change, with the model version and replica counts behind it.
+func (r *ModelDeploymentReconciler) recordDeploymentEvent(
+	md *servingv1alpha1.ModelDeployment, dep *appsv1.Deployment, result controllerutil.OperationResult,
+	model servingv1alpha1.ModelSource, version, oldHash string, oldReplicas int32,
+) {
+	replicas := *dep.Spec.Replicas
+	switch result {
+	case controllerutil.OperationResultCreated:
+		r.eventf(md, dep, corev1.EventTypeNormal, eventWorkloadCreated, actionCreate,
+			"created %s deployment %s for %s with %d replicas", version, dep.Name, modelVersion(model), replicas)
+	case controllerutil.OperationResultUpdated:
+		newHash := dep.Spec.Template.Annotations[annotationTemplateHash]
+		switch {
+		case newHash != oldHash:
+			r.eventf(md, dep, corev1.EventTypeNormal, eventWorkloadUpdated, actionUpdate,
+				"rolled %s to %s, template %s -> %s, %d replicas", version, modelVersion(model), oldHash, newHash, replicas)
+		case replicas != oldReplicas:
+			r.eventf(md, dep, corev1.EventTypeNormal, eventWorkloadUpdated, actionUpdate,
+				"set %s replicas %d -> %d", version, oldReplicas, replicas)
+		}
+	}
 }

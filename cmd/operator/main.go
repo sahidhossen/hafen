@@ -171,6 +171,7 @@ func main() {
 	if err := (&controller.ModelDeploymentReconciler{
 		Client:         mgr.GetClient(),
 		Scheme:         mgr.GetScheme(),
+		Recorder:       mgr.GetEventRecorder("modeldeployment-controller"),
 		RouterEndpoint: routerEndpoint,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "modeldeployment")

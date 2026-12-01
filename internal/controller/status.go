@@ -205,13 +205,14 @@ func (r *ModelDeploymentReconciler) updateStatus(
 		return requeue, nil
 	}
 
-	oldPhase := md.Status.Phase
+	previous := md.Status
 	md.Status = st
 	if err := r.Status().Update(ctx, md); err != nil {
 		return 0, fmt.Errorf("update status of modeldeployment %s/%s: %w", md.Namespace, md.Name, err)
 	}
-	if oldPhase != st.Phase {
-		logf.FromContext(ctx).Info("ModelDeployment phase changed", "from", oldPhase, "to", st.Phase,
+	r.recordStatusEvents(md, &previous, &st)
+	if previous.Phase != st.Phase {
+		logf.FromContext(ctx).Info("ModelDeployment phase changed", "from", previous.Phase, "to", st.Phase,
 			"replicas", st.Stable.Replicas, "readyReplicas", st.Stable.ReadyReplicas)
 	}
 	return requeue, nil

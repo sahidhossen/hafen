@@ -36,8 +36,6 @@ import (
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 )
 
-const testRouterEndpoint = "http://router.test.svc/v1"
-
 var _ = Describe("ModelDeployment status", func() {
 	const namespace = "default"
 
@@ -127,7 +125,7 @@ var _ = Describe("ModelDeployment status", func() {
 	}
 
 	BeforeEach(func() {
-		reconciler = &ModelDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), RouterEndpoint: testRouterEndpoint}
+		reconciler, _ = newTestReconciler()
 	})
 
 	It("moves from Pending through Loading to Ready", func() {
