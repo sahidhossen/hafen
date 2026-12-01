@@ -1,0 +1,6 @@
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --scale-down-delay=20s
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --weight-downloader-image=

@@ -55,7 +55,7 @@ func TestNew(t *testing.T) {
 			},
 			want: Profile{
 				Image: VLLMGPUImage,
-				Args: []string{"Qwen/Qwen3-0.6B", "--revision", "main", "--served-model-name", "support-bot",
+				Args: []string{"/models/hf/Qwen/Qwen3-0.6B/main", "--served-model-name", "support-bot",
 					"--port", "8000", "--enable-auto-tool-choice"},
 				Env:            []EnvVar{{Name: "HF_HOME", Value: "/models"}},
 				Port:           8000,
@@ -74,7 +74,7 @@ func TestNew(t *testing.T) {
 			},
 			want: Profile{
 				Image: VLLMCPUImage,
-				Args: []string{"org/model", "--revision", "main", "--served-model-name", "tiny", "--port", "8000",
+				Args: []string{"/models/hf/org/model/main", "--served-model-name", "tiny", "--port", "8000",
 					"--max-model-len", "8192"},
 				Env:            []EnvVar{{Name: "HF_HOME", Value: "/models"}},
 				Port:           8000,
@@ -98,7 +98,7 @@ func TestNew(t *testing.T) {
 			},
 			want: Profile{
 				Image: "registry.local/vllm:dev",
-				Args: []string{"org/model", "--revision", "v2", "--served-model-name", "bot", "--port", "9000",
+				Args: []string{"/models/hf/org/model/v2", "--served-model-name", "bot", "--port", "9000",
 					"--max-model-len", "8192"},
 				Env:            []EnvVar{{Name: "HF_HOME", Value: "/models"}},
 				Port:           9000,
@@ -175,7 +175,7 @@ func TestNew(t *testing.T) {
 			},
 			want: Profile{
 				Image: VLLMGPUImage,
-				Args: []string{"Qwen/Qwen3-0.6B", "--revision", "main", "--served-model-name", "bot",
+				Args: []string{"/models/hf/Qwen/Qwen3-0.6B/main", "--served-model-name", "bot",
 					"--port", "8000", "--served-model-name", "alias"},
 				Env:            []EnvVar{{Name: "HF_HOME", Value: "/models"}},
 				Port:           8000,
@@ -254,7 +254,7 @@ func TestStableAndCanary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stable.Args[0] != "Qwen/Qwen3-0.6B" || stable.Args[4] != "support-bot" {
+	if stable.Args[0] != "/models/hf/Qwen/Qwen3-0.6B/main" || stable.Args[2] != "support-bot" {
 		t.Errorf("stable args = %v", stable.Args)
 	}
 
@@ -269,7 +269,7 @@ func TestStableAndCanary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if canary.Args[0] != "Qwen/Qwen3.5-0.8B" || canary.Args[4] != "support-bot" {
+	if canary.Args[0] != "/models/hf/Qwen/Qwen3.5-0.8B/main" || canary.Args[2] != "support-bot" {
 		t.Errorf("canary args = %v, want the canary model served under the deployment name", canary.Args)
 	}
 }
@@ -364,7 +364,7 @@ func TestVLLMCPUArgs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}
-			want := append([]string{"Qwen/Qwen3-0.6B", "--revision", "main", "--served-model-name", "bot",
+			want := append([]string{"/models/hf/Qwen/Qwen3-0.6B/main", "--served-model-name", "bot",
 				"--port", "8000"}, tt.wantExtra...)
 			if !slices.Equal(p.Args, want) {
 				t.Errorf("args = %q, want %q", p.Args, want)

@@ -280,6 +280,30 @@ type ModelDeploymentSpec struct {
 	// +optional
 	// +kubebuilder:default={}
 	Cache *CacheSpec `json:"cache,omitempty"`
+
+	// hfTokenSecretRef selects a key of a Secret in this namespace that holds
+	// a Hugging Face token, for gated or private models. Only the weight
+	// download init container reads it, for the stable and the canary model.
+	// +optional
+	HFTokenSecretRef *SecretKeyRef `json:"hfTokenSecretRef,omitempty"`
+}
+
+// SecretKeyRef selects a key of a Secret in the ModelDeployment's namespace.
+type SecretKeyRef struct {
+	// name is the name of the Secret.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:XValidation:rule="!format.dns1123Subdomain().validate(self).hasValue()",message="name must be a valid Secret name"
+	Name string `json:"name"`
+
+	// key is the key in the Secret's data that holds the token.
+	// +optional
+	// +kubebuilder:default=HF_TOKEN
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[-._a-zA-Z0-9]+$`
+	Key string `json:"key,omitempty"`
 }
 
 // Phase is a short summary of where a ModelDeployment is in its lifecycle.

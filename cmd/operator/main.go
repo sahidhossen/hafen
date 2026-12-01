@@ -43,6 +43,7 @@ import (
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 	"github.com/sahidhossen/hafen/internal/controller"
+	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
 	"github.com/sahidhossen/hafen/internal/scaler"
 	// +kubebuilder:scaffold:imports
 )
@@ -72,6 +73,7 @@ func main() {
 	var routerNamespace, routerSelector string
 	var routerMetricsPort int
 	var scaleDownDelay time.Duration
+	var weightDownloaderImage string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -106,6 +108,10 @@ func main() {
 		"The port the router pods serve /metrics on.")
 	flag.DurationVar(&scaleDownDelay, "scale-down-delay", scaler.DefaultScaleDownDelay,
 		"How long demand must stay below the current replica count before one stable pod is removed.")
+	flag.StringVar(&weightDownloaderImage, "weight-downloader-image", hafenruntime.DefaultDownloaderImage,
+		"The image of the init container that downloads model weights into the cache. It must have python3 "+
+			"and huggingface_hub. Empty skips the download: vLLM and custom runtimes then load from "+
+			"/models/hf/<org>/<name>/<revision> on the cache PVC, which must be filled ahead of time.")
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
@@ -208,13 +214,14 @@ func main() {
 		Port:      routerMetricsPort,
 	}
 	if err := (&controller.ModelDeploymentReconciler{
-		Client:         mgr.GetClient(),
-		Scheme:         mgr.GetScheme(),
-		Recorder:       mgr.GetEventRecorder("modeldeployment-controller"),
-		RouterEndpoint: routerEndpoint,
-		ScaleDownDelay: scaleDownDelay,
-		Pending:        router,
-		RouterMetrics:  router,
+		Client:                mgr.GetClient(),
+		Scheme:                mgr.GetScheme(),
+		Recorder:              mgr.GetEventRecorder("modeldeployment-controller"),
+		RouterEndpoint:        routerEndpoint,
+		ScaleDownDelay:        scaleDownDelay,
+		WeightDownloaderImage: weightDownloaderImage,
+		Pending:               router,
+		RouterMetrics:         router,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "modeldeployment")
 		os.Exit(1)

@@ -56,7 +56,7 @@ The router watches `ModelDeployment` resources and EndpointSlices itself, so not
 
 The operator reconciles each `ModelDeployment`:
 
-1. It creates a weight cache PersistentVolumeClaim for the model, so new pods load weights from disk instead of downloading them again.
+1. It creates a weight cache PersistentVolumeClaim for the model. An init container in the first pod of each model version downloads the weights into it once, so later pods load from disk.
 2. It creates a Deployment and Service for the stable version and, during a rollout, for the canary version. Pod settings come from the runtime (image, arguments, port, health and metrics endpoints).
 3. On a regular interval it scrapes each pod's `/metrics` endpoint and the router's pending request count, decides the replica count, and runs the canary analysis.
 4. It writes the result to the resource's status: phase, replica counts per version, traffic weights, the endpoint URL, conditions and the last rollout result.

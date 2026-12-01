@@ -12,11 +12,12 @@ Each file records one decision, why it was made and what it costs. See [0001](00
 | [0006](0006-shared-go-router.md) | One shared Go router, no service mesh or Gateway API | Accepted |
 | [0007](0007-canary-analysis-in-operator.md) | Canary analysis and automatic rollback inside the operator | Accepted, extended by 0013 |
 | [0008](0008-runtime-contract.md) | Runtime contract for vLLM and custom servers | Accepted, extended by 0012 |
-| [0009](0009-per-model-weight-cache-pvc.md) | Per-model PVC as the weight cache | Accepted |
+| [0009](0009-per-model-weight-cache-pvc.md) | Per-model PVC as the weight cache | Accepted, extended by 0014 |
 | [0010](0010-testing-strategy.md) | Testing with envtest, a mock runtime and kind with Chainsaw | Accepted |
 | [0011](0011-fractional-limits-as-integer-percent.md) | Fractional limits as integer percentages | Accepted |
 | [0012](0012-served-model-name-for-custom-runtimes.md) | Served model name for custom runtimes | Accepted |
 | [0013](0013-status-only-promotion.md) | Promotion records the new stable version in status only | Accepted |
+| [0014](0014-weight-download-init-container.md) | Weights are downloaded by an init container into the cache | Accepted |
 
 ## Writing a new ADR
 

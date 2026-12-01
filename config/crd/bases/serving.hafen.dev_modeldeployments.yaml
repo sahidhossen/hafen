@@ -149,6 +149,31 @@ spec:
                     pattern: ^[a-zA-Z_:][a-zA-Z0-9_:]*$
                     type: string
                 type: object
+              hfTokenSecretRef:
+                description: |-
+                  hfTokenSecretRef selects a key of a Secret in this namespace that holds
+                  a Hugging Face token, for gated or private models. Only the weight
+                  download init container reads it, for the stable and the canary model.
+                properties:
+                  key:
+                    default: HF_TOKEN
+                    description: key is the key in the Secret's data that holds the
+                      token.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[-._a-zA-Z0-9]+$
+                    type: string
+                  name:
+                    description: name is the name of the Secret.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                    x-kubernetes-validations:
+                    - message: name must be a valid Secret name
+                      rule: '!format.dns1123Subdomain().validate(self).hasValue()'
+                required:
+                - name
+                type: object
               model:
                 description: model is the stable model version.
                 properties:

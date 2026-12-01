@@ -58,6 +58,10 @@ type ModelDeploymentReconciler struct {
 	// leaves the analysis with pod health only, so a canary can be rolled
 	// back but never promoted; only tests leave it nil.
 	RouterMetrics RouterMetricsSource
+	// WeightDownloaderImage runs the init container that downloads the
+	// model into the weight cache. Empty leaves the cache as it is, for
+	// caches filled ahead of time and for the mock runtime in e2e tests.
+	WeightDownloaderImage string
 	// ScaleInterval is how often a ModelDeployment whose replica count can
 	// change is revisited. Zero means DefaultScaleInterval.
 	ScaleInterval time.Duration

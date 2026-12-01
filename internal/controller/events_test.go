@@ -38,15 +38,18 @@ import (
 
 const testRouterEndpoint = "http://router.test.svc/v1"
 
+const testDownloaderImage = "downloader:test"
+
 // newTestReconciler returns a reconciler for envtest with a fake recorder.
 // The buffer is large because a full FakeRecorder blocks the reconcile.
 func newTestReconciler() (*ModelDeploymentReconciler, *events.FakeRecorder) {
 	recorder := events.NewFakeRecorder(100)
 	return &ModelDeploymentReconciler{
-		Client:         k8sClient,
-		Scheme:         k8sClient.Scheme(),
-		Recorder:       recorder,
-		RouterEndpoint: testRouterEndpoint,
+		Client:                k8sClient,
+		Scheme:                k8sClient.Scheme(),
+		Recorder:              recorder,
+		RouterEndpoint:        testRouterEndpoint,
+		WeightDownloaderImage: testDownloaderImage,
 	}, recorder
 }
 

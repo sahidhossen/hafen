@@ -126,7 +126,10 @@ var _ = Describe("Canary Deployment and Service", func() {
 		Expect(tpl.Annotations).To(HaveKeyWithValue("hafen.dev/model-revision", "v2"))
 		Expect(tpl.Spec.Volumes).To(Equal(stable.Spec.Template.Spec.Volumes), "same weight cache")
 		c, s := tpl.Spec.Containers[0], stable.Spec.Template.Spec.Containers[0]
-		Expect(c.Args).To(ContainElements("--revision", "v2"))
+		Expect(c.Args[0]).To(Equal("/models/hf/Qwen/Qwen3-0.6B/v2"))
+		Expect(tpl.Spec.InitContainers).To(HaveLen(1))
+		Expect(tpl.Spec.InitContainers[0].Env).To(ContainElement(
+			corev1.EnvVar{Name: "MODEL_PATH", Value: "/models/hf/Qwen/Qwen3-0.6B/v2"}), "the canary downloads its own version")
 		Expect(c.Resources).To(Equal(s.Resources))
 		Expect(c.StartupProbe).To(Equal(s.StartupProbe))
 		Expect(c.ReadinessProbe).To(Equal(s.ReadinessProbe))

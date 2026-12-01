@@ -120,7 +120,7 @@ var _ = Describe("Stable Deployment and Service", func() {
 
 		c := modelServer(dep)
 		Expect(c.Image).To(Equal(hafenruntime.VLLMGPUImage))
-		Expect(c.Args).To(ContainElements("Qwen/Qwen3-0.6B", "--enable-auto-tool-choice"))
+		Expect(c.Args).To(ContainElements("/models/hf/Qwen/Qwen3-0.6B/main", "--enable-auto-tool-choice"))
 		Expect(c.Env).To(ContainElement(corev1.EnvVar{Name: "HF_HOME", Value: "/models"}))
 		Expect(c.Ports).To(ConsistOf(corev1.ContainerPort{Name: "http", ContainerPort: 8000, Protocol: corev1.ProtocolTCP}))
 
@@ -193,6 +193,54 @@ var _ = Describe("Stable Deployment and Service", func() {
 			"the KV cache gets a quarter of the 4Gi memory request")
 		Expect(c.Resources.Limits).NotTo(HaveKey(corev1.ResourceName("nvidia.com/gpu")))
 		Expect(c.Resources.Limits.Memory().Cmp(resource.MustParse("4Gi"))).To(Equal(0))
+	})
+
+	It("downloads the weights in an init container with the token from a Secret", func() {
+		create(servingv1alpha1.ModelDeploymentSpec{
+			Runtime:          servingv1alpha1.RuntimeVLLM,
+			Model:            servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-0.6B", Revision: "v1"},
+			HFTokenSecretRef: &servingv1alpha1.SecretKeyRef{Name: "hf"},
+		})
+		reconcileOnce()
+
+		spec := getDeployment().Spec.Template.Spec
+		Expect(spec.InitContainers).To(HaveLen(1))
+		init := spec.InitContainers[0]
+		Expect(init.Name).To(Equal("download-weights"))
+		Expect(init.Image).To(Equal(testDownloaderImage))
+		Expect(init.Command[:2]).To(Equal([]string{"python3", "-c"}))
+		Expect(init.VolumeMounts).To(Equal([]corev1.VolumeMount{{Name: "weights", MountPath: "/models"}}))
+		Expect(init.Env).To(ContainElements(
+			corev1.EnvVar{Name: "MODEL_PATH", Value: "/models/hf/Qwen/Qwen3-0.6B/v1"},
+			corev1.EnvVar{Name: "MODEL_ID", Value: "Qwen/Qwen3-0.6B"},
+			corev1.EnvVar{Name: "MODEL_REVISION", Value: "v1"},
+			corev1.EnvVar{Name: "HF_TOKEN", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				Name: "hf", Key: "HF_TOKEN",
+			}}},
+		), "the key defaults to HF_TOKEN")
+		Expect(init.SecurityContext.Capabilities.Drop).To(ConsistOf(corev1.Capability("ALL")))
+		Expect(*init.SecurityContext.AllowPrivilegeEscalation).To(BeFalse())
+		Expect(init.Resources.Requests).To(Equal(init.Resources.Limits), "requests equal limits")
+		Expect(init.Resources.Limits.Cpu().Cmp(resource.MustParse("500m"))).To(Equal(0))
+		Expect(init.Resources.Limits.Memory().Cmp(resource.MustParse("512Mi"))).To(Equal(0))
+
+		c := modelServer(getDeployment())
+		Expect(c.Args[0]).To(Equal("/models/hf/Qwen/Qwen3-0.6B/v1"), "vLLM serves the downloaded copy")
+		Expect(c.Env).NotTo(ContainElement(HaveField("Name", "HF_TOKEN")), "only the downloader sees the token")
+		Expect(c.Env).To(ContainElement(corev1.EnvVar{Name: "HF_HUB_OFFLINE", Value: "1"}), "vLLM never reaches the Hub")
+	})
+
+	It("skips the download when no downloader image is set", func() {
+		reconciler.WeightDownloaderImage = ""
+		create(servingv1alpha1.ModelDeploymentSpec{
+			Runtime: servingv1alpha1.RuntimeVLLM,
+			Model:   servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-0.6B"},
+		})
+		reconcileOnce()
+
+		Expect(getDeployment().Spec.Template.Spec.InitContainers).To(BeEmpty())
+		Expect(modelServer(getDeployment()).Env).NotTo(ContainElement(HaveField("Name", "HF_HUB_OFFLINE")),
+			"set only when the init container downloads")
 	})
 
 	It("builds a custom runtime Deployment", func() {

@@ -235,6 +235,7 @@ _Appears in:_
 | `scaling` _[ScalingSpec](#scalingspec)_ | scaling sets the replica range, scale targets and timeouts. | \{  \} | Optional: \{\} <br /> |
 | `rollout` _[RolloutSpec](#rolloutspec)_ | rollout describes a canary rollout of a new model version. |  | Optional: \{\} <br /> |
 | `cache` _[CacheSpec](#cachespec)_ | cache configures the volume that holds downloaded model weights. | \{  \} | Optional: \{\} <br /> |
+| `hfTokenSecretRef` _[SecretKeyRef](#secretkeyref)_ | hfTokenSecretRef selects a key of a Secret in this namespace that holds<br />a Hugging Face token, for gated or private models. Only the weight<br />download init container reads it, for the stable and the canary model. |  | Optional: \{\} <br /> |
 
 
 #### ModelDeploymentStatus
@@ -430,6 +431,23 @@ _Appears in:_
 | `lastTrafficTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastTrafficTime is when traffic was last seen. |  | Optional: \{\} <br /> |
 | `belowSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | belowSince is since when demand has stayed below the current replica<br />count. It is unset when demand is not below. |  | Optional: \{\} <br /> |
 | `lastDecision` _[ScalingDecision](#scalingdecision)_ | lastDecision is the outcome of the last autoscaler tick. |  | Optional: \{\} <br /> |
+
+
+#### SecretKeyRef
+
+
+
+SecretKeyRef selects a key of a Secret in the ModelDeployment's namespace.
+
+
+
+_Appears in:_
+- [ModelDeploymentSpec](#modeldeploymentspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | name is the name of the Secret. |  | MaxLength: 253 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `key` _string_ | key is the key in the Secret's data that holds the token. | HF_TOKEN | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br />Optional: \{\} <br /> |
 
 
 #### TrafficStatus

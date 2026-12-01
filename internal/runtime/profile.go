@@ -183,9 +183,10 @@ func vllm(in Input, engine *servingv1alpha1.EngineSpec, port int32) (Profile, er
 	p := Profile{
 		Image: VLLMGPUImage,
 		// The image entrypoint is "vllm serve", so args start with the model.
+		// It is served from the weight cache the download init container
+		// fills, so a pod never downloads on its own.
 		Args: []string{
-			modelID,
-			"--revision", revision,
+			modelDir(modelID, revision),
 			"--served-model-name", in.ServedModelName,
 			"--port", strconv.Itoa(int(port)),
 		},
@@ -232,9 +233,9 @@ func hasFlag(args []string, flag string) bool {
 	})
 }
 
-// ModelPath returns the directory a custom runtime loads model from:
-// /models/hf/<org>/<name>/<revision>. This layout is the contract the weight
-// downloader follows, so stable and canary versions never share a directory.
+// ModelPath returns the directory every runtime loads model from:
+// /models/hf/<org>/<name>/<revision>. The weight download init container
+// fills it, and stable and canary versions never share a directory.
 func ModelPath(model servingv1alpha1.ModelSource) (string, error) {
 	id, revision, err := modelVersion(model)
 	if err != nil {

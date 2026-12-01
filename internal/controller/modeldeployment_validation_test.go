@@ -210,6 +210,10 @@ var _ = Describe("ModelDeployment validation", func() {
   runtime: vllm
   model: {source: hf://org/a}
   rollout: {canary: {model: {source: hf://org/b}, weight: 99}}`),
+		Entry("hf token secret with a custom key", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  hfTokenSecretRef: {name: hf.token-1, key: token}`),
 	)
 
 	DescribeTable("rejects invalid specs",
@@ -280,6 +284,18 @@ var _ = Describe("ModelDeployment validation", func() {
   runtime: vllm
   model: {source: hf://org/a}
   rollout: {canary: {model: {source: hf://org/a}}}`, "rollout.canary.model must differ from model in source or revision"),
+		Entry("hf token secret without a name", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  hfTokenSecretRef: {key: token}`, "spec.hfTokenSecretRef.name: Required value"),
+		Entry("hf token secret with an invalid name", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  hfTokenSecretRef: {name: Bad_Name}`, "name must be a valid Secret name"),
+		Entry("hf token secret with an invalid key", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  hfTokenSecretRef: {name: hf, key: "a/b"}`, "spec.hfTokenSecretRef.key"),
 		Entry("empty revision", `
   runtime: vllm
   model: {source: hf://org/model, revision: ""}`, "spec.model.revision"),

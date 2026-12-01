@@ -1,11 +1,12 @@
 # The operator as make e2e deploys it: config/default with a scale down delay
-# short enough for the scaling tests to see pods removed in seconds.
+# short enough for the scaling tests to see pods removed in seconds, and no
+# weight download, since the mock runtime's hf://hafen/mock does not exist.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
 - ../../../config/default
 patches:
-- path: manager_scale_down_delay_patch.yaml
+- path: manager_args_patch.yaml
   target:
     kind: Deployment
     name: controller-manager

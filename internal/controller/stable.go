@@ -62,7 +62,15 @@ func (r *ModelDeploymentReconciler) reconcileDeployment(
 	ctx context.Context, md *servingv1alpha1.ModelDeployment, model servingv1alpha1.ModelSource,
 	version string, p hafenruntime.Profile, replicas func(*appsv1.Deployment) int32,
 ) (*appsv1.Deployment, error) {
-	tpl, err := podTemplate(md, model, version, p)
+	var download *hafenruntime.Download
+	if r.WeightDownloaderImage != "" {
+		d, err := hafenruntime.NewDownload(model, r.WeightDownloaderImage)
+		if err != nil {
+			return nil, fmt.Errorf("build %s weight download for %s/%s: %w", version, md.Namespace, md.Name, err)
+		}
+		download = &d
+	}
+	tpl, err := podTemplate(md, model, version, p, download)
 	if err != nil {
 		return nil, fmt.Errorf("build %s pod template for %s/%s: %w", version, md.Namespace, md.Name, err)
 	}

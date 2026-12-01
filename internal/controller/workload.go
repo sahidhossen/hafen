@@ -49,8 +49,9 @@ const (
 	versionStable = "stable"
 	versionCanary = "canary"
 
-	containerName = "model-server"
-	portName      = "http"
+	containerName         = "model-server"
+	downloadContainerName = "download-weights"
+	portName              = "http"
 	// servicePort is the port the router calls on every version Service,
 	// whatever port the runtime listens on.
 	servicePort int32 = 8000
@@ -132,15 +133,19 @@ func containerResources(md *servingv1alpha1.ModelDeployment) corev1.ResourceRequ
 	return req
 }
 
-// podTemplate builds the pod template of one model version. The returned
+// podTemplate builds the pod template of one model version, with an init
+// container that fills the weight cache when download is set. The returned
 // template carries a hash of its own spec, so callers can tell whether a live
 // template is out of date without comparing server-defaulted fields.
 func podTemplate(
 	md *servingv1alpha1.ModelDeployment, model servingv1alpha1.ModelSource, version string, p hafenruntime.Profile,
+	download *hafenruntime.Download,
 ) (corev1.PodTemplateSpec, error) {
-	env := make([]corev1.EnvVar, 0, len(p.Env))
-	for _, e := range p.Env {
-		env = append(env, corev1.EnvVar{Name: e.Name, Value: e.Value})
+	env := envVars(p.Env)
+	if download != nil && md.Spec.Runtime == servingv1alpha1.RuntimeVLLM {
+		// The weights are on disk, so vLLM must not reach the Hub, which
+		// would need the token only the init container gets.
+		env = append(env, corev1.EnvVar{Name: "HF_HUB_OFFLINE", Value: "1"})
 	}
 	caps := make([]corev1.Capability, 0, len(p.Capabilities))
 	for _, c := range p.Capabilities {
@@ -156,6 +161,7 @@ func podTemplate(
 		SecurityContext: &corev1.PodSecurityContext{
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
+		InitContainers: downloadContainers(md, download),
 		Containers: []corev1.Container{{
 			Name:  containerName,
 			Image: p.Image,
@@ -231,6 +237,63 @@ func podTemplate(
 		Annotations: annotations,
 		Spec:        spec,
 	}, nil
+}
+
+// downloadContainers returns the init container that downloads the model into
+// the weight cache, or none when download is nil. Only this container gets the
+// Hugging Face token; the model server loads from disk.
+func downloadContainers(md *servingv1alpha1.ModelDeployment, download *hafenruntime.Download) []corev1.Container {
+	if download == nil {
+		return nil
+	}
+	env := envVars(download.Env)
+	if ref := md.Spec.HFTokenSecretRef; ref != nil {
+		key := ref.Key
+		if key == "" {
+			key = hafenruntime.EnvHFToken
+		}
+		env = append(env, corev1.EnvVar{
+			Name: hafenruntime.EnvHFToken,
+			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				Name: ref.Name,
+				Key:  key,
+			}},
+		})
+	}
+	return []corev1.Container{{
+		Name:         downloadContainerName,
+		Image:        download.Image,
+		Command:      download.Command,
+		Env:          env,
+		VolumeMounts: []corev1.VolumeMount{{Name: volumeWeights, MountPath: download.ModelMountPath}},
+		Resources:    downloadResources(),
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: new(false),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+	}}
+}
+
+// downloadResources sizes the download init container so namespaces with a
+// ResourceQuota or LimitRange admit the pod. Downloads stream to disk in
+// chunks, so half a CPU and 512Mi cover python, huggingface_hub and its
+// parallel workers. Requests equal limits so the init container never lowers
+// the pod's QoS class.
+func downloadResources() corev1.ResourceRequirements {
+	res := corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse("500m"),
+		corev1.ResourceMemory: resource.MustParse("512Mi"),
+	}
+	return corev1.ResourceRequirements{Requests: res, Limits: res.DeepCopy()}
+}
+
+func envVars(in []hafenruntime.EnvVar) []corev1.EnvVar {
+	env := make([]corev1.EnvVar, 0, len(in))
+	for _, e := range in {
+		env = append(env, corev1.EnvVar{Name: e.Name, Value: e.Value})
+	}
+	return env
 }
 
 // shmSize caps /dev/shm at 2Gi, or at half the memory request when that is
