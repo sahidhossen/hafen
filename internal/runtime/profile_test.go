@@ -19,7 +19,10 @@ package runtime
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 )
@@ -70,8 +73,9 @@ func TestNew(t *testing.T) {
 				Model:           servingv1alpha1.ModelSource{Source: "hf://org/model"},
 			},
 			want: Profile{
-				Image:          VLLMCPUImage,
-				Args:           []string{"org/model", "--revision", "main", "--served-model-name", "tiny", "--port", "8000"},
+				Image: VLLMCPUImage,
+				Args: []string{"org/model", "--revision", "main", "--served-model-name", "tiny", "--port", "8000",
+					"--max-model-len", "8192"},
 				Env:            []EnvVar{{Name: "HF_HOME", Value: "/models"}},
 				Port:           8000,
 				HealthPath:     "/health",
@@ -93,8 +97,9 @@ func TestNew(t *testing.T) {
 				Resources: &servingv1alpha1.ResourcesSpec{GPU: 0},
 			},
 			want: Profile{
-				Image:          "registry.local/vllm:dev",
-				Args:           []string{"org/model", "--revision", "v2", "--served-model-name", "bot", "--port", "9000"},
+				Image: "registry.local/vllm:dev",
+				Args: []string{"org/model", "--revision", "v2", "--served-model-name", "bot", "--port", "9000",
+					"--max-model-len", "8192"},
 				Env:            []EnvVar{{Name: "HF_HOME", Value: "/models"}},
 				Port:           9000,
 				HealthPath:     "/ready",
@@ -316,5 +321,54 @@ func TestModelPath(t *testing.T) {
 	}
 	if _, err := ModelPath(servingv1alpha1.ModelSource{Source: "org/model"}); err == nil {
 		t.Error("ModelPath() without hf scheme: want error")
+	}
+}
+
+func TestVLLMCPUArgs(t *testing.T) {
+	fourGi := resource.MustParse("4Gi")
+	tests := []struct {
+		name      string
+		resources *servingv1alpha1.ResourcesSpec
+		userArgs  []string
+		wantExtra []string
+	}{
+		{
+			name:      "memory sizes the kv cache to a quarter",
+			resources: &servingv1alpha1.ResourcesSpec{Memory: &fourGi},
+			wantExtra: []string{"--kv-cache-memory-bytes", "1073741824", "--max-model-len", "8192"},
+		},
+		{
+			name:      "no memory leaves the kv cache to vllm",
+			wantExtra: []string{"--max-model-len", "8192"},
+		},
+		{
+			name:      "user flags win and are not duplicated",
+			resources: &servingv1alpha1.ResourcesSpec{Memory: &fourGi},
+			userArgs:  []string{"--max-model-len=4096", "--kv_cache_memory_bytes", "512"},
+			wantExtra: []string{"--max-model-len=4096", "--kv_cache_memory_bytes", "512"},
+		},
+		{
+			name:      "gpu pods get no cpu args",
+			resources: &servingv1alpha1.ResourcesSpec{GPU: 1, Memory: &fourGi},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := New(Input{
+				ServedModelName: "bot",
+				Runtime:         servingv1alpha1.RuntimeVLLM,
+				Model:           qwen,
+				Engine:          &servingv1alpha1.EngineSpec{Args: tt.userArgs},
+				Resources:       tt.resources,
+			})
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			want := append([]string{"Qwen/Qwen3-0.6B", "--revision", "main", "--served-model-name", "bot",
+				"--port", "8000"}, tt.wantExtra...)
+			if !slices.Equal(p.Args, want) {
+				t.Errorf("args = %q, want %q", p.Args, want)
+			}
+		})
 	}
 }

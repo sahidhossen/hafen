@@ -188,6 +188,9 @@ var _ = Describe("Stable Deployment and Service", func() {
 		c := modelServer(dep)
 		Expect(c.Image).To(Equal(hafenruntime.VLLMCPUImage))
 		Expect(c.SecurityContext.Capabilities.Add).To(ConsistOf(corev1.Capability("SYS_NICE")))
+		Expect(c.SecurityContext.Capabilities.Drop).To(ConsistOf(corev1.Capability("ALL")))
+		Expect(c.Args).To(ContainElements("--kv-cache-memory-bytes", "1073741824", "--max-model-len", "8192"),
+			"the KV cache gets a quarter of the 4Gi memory request")
 		Expect(c.Resources.Limits).NotTo(HaveKey(corev1.ResourceName("nvidia.com/gpu")))
 		Expect(c.Resources.Limits.Memory().Cmp(resource.MustParse("4Gi"))).To(Equal(0))
 	})

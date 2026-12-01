@@ -67,6 +67,15 @@ const (
 	// CapSysNice lets vLLM's CPU backend pin threads and set NUMA policy.
 	CapSysNice = "SYS_NICE"
 
+	// CPUMaxModelLen is the context length of vLLM CPU pods unless engine.args
+	// set --max-model-len. vLLM refuses to start when one sequence of the
+	// model's full context does not fit the KV cache, and most models
+	// advertise a context far longer than a CPU pod's cache holds.
+	CPUMaxModelLen = 8192
+	// cpuKVCacheDivisor gives the KV cache a quarter of a CPU pod's memory.
+	// The rest holds the weights, activations and the Python runtime.
+	cpuKVCacheDivisor = 4
+
 	hfScheme = "hf://"
 )
 
@@ -174,12 +183,12 @@ func vllm(in Input, engine *servingv1alpha1.EngineSpec, port int32) (Profile, er
 	p := Profile{
 		Image: VLLMGPUImage,
 		// The image entrypoint is "vllm serve", so args start with the model.
-		Args: append([]string{
+		Args: []string{
 			modelID,
 			"--revision", revision,
 			"--served-model-name", in.ServedModelName,
 			"--port", strconv.Itoa(int(port)),
-		}, engine.Args...),
+		},
 		Env:            []EnvVar{{Name: "HF_HOME", Value: ModelMountPath}},
 		Port:           port,
 		HealthPath:     orDefault(engine.HealthPath, VLLMHealthPath),
@@ -190,11 +199,37 @@ func vllm(in Input, engine *servingv1alpha1.EngineSpec, port int32) (Profile, er
 	if cpu {
 		p.Image = VLLMCPUImage
 		p.Capabilities = []string{CapSysNice}
+		p.Args = append(p.Args, cpuArgs(in.Resources, engine.Args)...)
 	}
+	p.Args = append(p.Args, engine.Args...)
 	if engine.Image != "" {
 		p.Image = engine.Image
 	}
 	return p, nil
+}
+
+// cpuArgs sizes a vLLM CPU pod to its memory request. vLLM sizes the CPU KV
+// cache without regard to the pod's memory limit, so without an explicit size
+// a small pod is OOM-killed. Flags the user already sets are left out.
+func cpuArgs(res *servingv1alpha1.ResourcesSpec, userArgs []string) []string {
+	var args []string
+	if res != nil && res.Memory != nil && !hasFlag(userArgs, "--kv-cache-memory-bytes") {
+		kvBytes := res.Memory.Value() / cpuKVCacheDivisor
+		args = append(args, "--kv-cache-memory-bytes", strconv.FormatInt(kvBytes, 10))
+	}
+	if !hasFlag(userArgs, "--max-model-len") {
+		args = append(args, "--max-model-len", strconv.Itoa(CPUMaxModelLen))
+	}
+	return args
+}
+
+// hasFlag reports whether args set flag, in --flag, --flag=v or the
+// underscore spelling vLLM also accepts.
+func hasFlag(args []string, flag string) bool {
+	return slices.ContainsFunc(args, func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "=")
+		return strings.ReplaceAll(name, "_", "-") == flag
+	})
 }
 
 // ModelPath returns the directory a custom runtime loads model from:
