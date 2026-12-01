@@ -123,7 +123,7 @@ On promotion the stable Deployment switches to the canary's model, traffic goes 
 
 ## Runtimes
 
-The operator needs three things from a model server: a serving port, a health endpoint and a Prometheus `/metrics` endpoint with a queue depth metric. Hafen ships two runtimes:
+The operator needs three things from a model server: a serving port, a health endpoint and a Prometheus `/metrics` endpoint with a queue depth metric. A ready pod whose metrics have other series but none of that metric gets a `QueueMetricMissing` warning event naming the pod and metric, once until the metric appears again, since its queue would otherwise count as empty. Hafen ships two runtimes:
 
 - **`vllm`**, using the official vLLM images, including the CPU image for testing without a GPU.
   vLLM on CPU does not size its KV cache to the pod's memory, so Hafen does: it reserves 3GiB for the runtime and gives the KV cache half of the rest, with `--max-model-len 8192`. A CPU pod needs at least 6GiB of `resources.memory`; with less, Hafen creates no pod and sets `Degraded` with reason `InsufficientMemory`, because the pod would be OOM-killed in warmup. Setting `--kv-cache-memory-bytes` or `--max-model-len` in `engine.args` overrides the default, and `--kv-cache-memory-bytes` also lifts the minimum.

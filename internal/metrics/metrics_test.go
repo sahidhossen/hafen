@@ -317,3 +317,20 @@ ttft_sum{engine="0",model="b"} 0.2
 		})
 	}
 }
+
+func TestEmpty(t *testing.T) {
+	empty, err := Parse(nil, "")
+	if err != nil {
+		t.Fatalf("parse empty body: %v", err)
+	}
+	if !empty.Empty() {
+		t.Error("an empty body should give an empty sample")
+	}
+	s, err := Parse([]byte("te_queue_size 0\n"), "")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if s.Empty() {
+		t.Error("a sample with a series should not be empty")
+	}
+}

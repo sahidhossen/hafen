@@ -116,6 +116,11 @@ func newSample(families map[string]*dto.MetricFamily) Sample {
 	return s
 }
 
+// Empty reports whether the scrape holds no series at all.
+func (s Sample) Empty() bool {
+	return len(s.series) == 0
+}
+
 // addHistogram stores the buckets of one histogram series. The protobuf form
 // leaves out the +Inf bucket, which holds the sample count.
 func (s Sample) addHistogram(name string, m *dto.Metric) {

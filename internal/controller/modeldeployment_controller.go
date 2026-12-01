@@ -77,6 +77,7 @@ type ModelDeploymentReconciler struct {
 
 	counters       tickMemory[map[types.UID]float64]
 	routerRequests tickMemory[map[string]map[string]float64]
+	missingQueue   tickMemory[map[types.UID]bool]
 	baselines      routerBaselines
 	rollouts       rolloutMemory
 }
@@ -101,6 +102,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		if apierrors.IsNotFound(err) {
 			r.counters.forget(req.NamespacedName)
 			r.routerRequests.forget(req.NamespacedName)
+			r.missingQueue.forget(req.NamespacedName)
 			r.baselines.forget(req.NamespacedName)
 			r.rollouts.forget(req.NamespacedName)
 			return ctrl.Result{}, nil

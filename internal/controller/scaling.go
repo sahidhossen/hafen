@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,7 +55,9 @@ const (
 	eventScaledDown     = "ScaledDown"
 	eventScaledToZero   = "ScaledToZero"
 	eventScaledFromZero = "ScaledFromZero"
-	actionScale         = "Scale"
+
+	eventQueueMetricMissing = "QueueMetricMissing"
+	actionScale             = "Scale"
 
 	reasonPartialScrape    = "PartialScrape"
 	reasonNoPendingSource  = "NoPendingSource"
@@ -246,7 +249,7 @@ func (r *ModelDeploymentReconciler) scrapeStable(
 	scrapes := make([]podScrape, len(results))
 	log := logf.FromContext(ctx)
 	for i, res := range results {
-		scrapes[i] = podScrape{uid: uids[i], sample: res.Sample, err: res.Err}
+		scrapes[i] = podScrape{uid: uids[i], pod: res.Target.Name, sample: res.Sample, err: res.Err}
 		if res.Err != nil {
 			log.Info("Failed to scrape ready model pod, deciding without it", "pod", res.Target.Name, "error", res.Err.Error())
 		}
@@ -264,7 +267,9 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	if err != nil {
 		return err
 	}
-	sig := buildSignals(scrapes, metricNames(md.Spec.Runtime, p.Metrics), metricFilter(md), r.counters.get(key))
+	names, filter := metricNames(md.Spec.Runtime, p.Metrics), metricFilter(md)
+	sig := buildSignals(scrapes, names, filter, r.counters.get(key))
+	r.reportQueueMetric(ctx, md, scrapes, names, filter)
 
 	signals := sig.signals
 	signals.Replicas = deploymentReplicas(dep)
@@ -369,6 +374,31 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 		"reason", decision.Reason, "waiting", signals.Waiting, "running", signals.Running,
 		"maxKVCachePercent", signals.MaxKVCachePercent, "routerPending", signals.RouterPending)
 	return nil
+}
+
+// reportQueueMetric warns once, in one event per tick, when ready pods stop
+// exposing the queue metric and logs when they expose it again. An event per change, not a
+// condition, because it is a per-pod configuration problem that should be
+// seen, not a state of the ModelDeployment that other tools act on.
+func (r *ModelDeploymentReconciler) reportQueueMetric(
+	ctx context.Context, md *servingv1alpha1.ModelDeployment, scrapes []podScrape, n metrics.Names, f metrics.Filter,
+) {
+	key := client.ObjectKeyFromObject(md)
+	lost, found, next := queueMetricChanges(scrapes, n, f, r.missingQueue.get(key))
+	r.missingQueue.set(key, next)
+	metric := n.Waiting + describeFilter(f)
+	switch len(lost) {
+	case 0:
+	case 1:
+		r.eventf(md, nil, corev1.EventTypeWarning, eventQueueMetricMissing, actionScale,
+			"pod %s exposes no %s series, so its queue depth counts as 0", lost[0], metric)
+	default:
+		r.eventf(md, nil, corev1.EventTypeWarning, eventQueueMetricMissing, actionScale,
+			"pods %s expose no %s series, so their queue depth counts as 0", strings.Join(lost, ", "), metric)
+	}
+	if len(found) > 0 {
+		logf.FromContext(ctx).Info("Model pods expose the queue depth metric again", "pods", found, "metric", metric)
+	}
 }
 
 // statusTime cuts t to the whole seconds a metav1.Time keeps when stored, so

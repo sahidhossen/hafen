@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -250,5 +251,135 @@ func TestRouterTraffic(t *testing.T) {
 				t.Errorf("next = %v, want %v", next, tt.wantNext)
 			}
 		})
+	}
+}
+
+func TestQueueMetricChanges(t *testing.T) {
+	vllm := metricNames(servingv1alpha1.RuntimeVLLM, hafenruntime.MetricNames{QueueDepth: hafenruntime.VLLMQueueDepthMetric})
+	custom := metrics.Names{Waiting: "te_queue_size"}
+	chat := metrics.Filter{"model_name": "chat"}
+	with := func(uid string) podScrape {
+		return podScrape{uid: types.UID(uid), pod: "pod-" + uid, sample: vllmSample("chat", vllmLoad{})}
+	}
+	without := func(uid string) podScrape {
+		// The pod serves another model name, so no series matches the filter.
+		return podScrape{uid: types.UID(uid), pod: "pod-" + uid, sample: vllmSample("other-name", vllmLoad{})}
+	}
+	failed := func(uid string) podScrape {
+		return podScrape{uid: types.UID(uid), pod: "pod-" + uid, err: errors.New("connection refused")}
+	}
+	missing := func(uids ...string) map[types.UID]bool {
+		m := map[types.UID]bool{}
+		for _, u := range uids {
+			m[types.UID(u)] = true
+		}
+		return m
+	}
+
+	tests := []struct {
+		name      string
+		scrapes   []podScrape
+		names     metrics.Names
+		filter    metrics.Filter
+		prev      map[types.UID]bool
+		wantLost  []string
+		wantFound []string
+		wantNext  map[types.UID]bool
+	}{
+		{
+			name:     "every pod exposes the metric",
+			scrapes:  []podScrape{with("a"), with("b")},
+			names:    vllm,
+			filter:   chat,
+			wantNext: missing(),
+		},
+		{
+			name:     "a pod without the series is lost once",
+			scrapes:  []podScrape{with("a"), without("b")},
+			names:    vllm,
+			filter:   chat,
+			wantLost: []string{"pod-b"},
+			wantNext: missing("b"),
+		},
+		{
+			name:     "a pod still without the series is not reported again",
+			scrapes:  []podScrape{without("b")},
+			names:    vllm,
+			filter:   chat,
+			prev:     missing("b"),
+			wantNext: missing("b"),
+		},
+		{
+			name:      "a pod with the series again is found",
+			scrapes:   []podScrape{with("b")},
+			names:     vllm,
+			filter:    chat,
+			prev:      missing("b"),
+			wantFound: []string{"pod-b"},
+			wantNext:  missing(),
+		},
+		{
+			name:     "a failed scrape keeps the last state",
+			scrapes:  []podScrape{failed("a"), failed("b")},
+			names:    vllm,
+			filter:   chat,
+			prev:     missing("b"),
+			wantNext: missing("b"),
+		},
+		{
+			name: "an empty scrape, as from TEI before its first request, keeps the last state",
+			scrapes: []podScrape{
+				{uid: "a", pod: "pod-a", sample: metrics.Sample{}},
+				{uid: "b", pod: "pod-b", sample: metrics.Sample{}},
+			},
+			names:    custom,
+			prev:     missing("b"),
+			wantNext: missing("b"),
+		},
+		{
+			name:     "a pod that is gone is dropped",
+			scrapes:  []podScrape{with("a")},
+			names:    vllm,
+			filter:   chat,
+			prev:     missing("b"),
+			wantNext: missing(),
+		},
+		{
+			name:     "a custom runtime metric that is not exposed is lost",
+			scrapes:  []podScrape{with("a")},
+			names:    custom,
+			wantLost: []string{"pod-a"},
+			wantNext: missing("a"),
+		},
+		{
+			name:     "without a queue metric nothing is missing",
+			scrapes:  []podScrape{with("a")},
+			names:    metrics.Names{},
+			prev:     missing("a"),
+			wantNext: missing(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lost, found, next := queueMetricChanges(tt.scrapes, tt.names, tt.filter, tt.prev)
+			if !slices.Equal(lost, tt.wantLost) {
+				t.Errorf("lost = %v, want %v", lost, tt.wantLost)
+			}
+			if !slices.Equal(found, tt.wantFound) {
+				t.Errorf("found = %v, want %v", found, tt.wantFound)
+			}
+			if !maps.Equal(next, tt.wantNext) {
+				t.Errorf("next = %v, want %v", next, tt.wantNext)
+			}
+		})
+	}
+}
+
+func TestDescribeFilter(t *testing.T) {
+	if got := describeFilter(nil); got != "" {
+		t.Errorf("describeFilter(nil) = %q, want empty", got)
+	}
+	if got, want := describeFilter(metrics.Filter{"model_name": "chat", "a": "b"}), `{a="b",model_name="chat"}`; got != want {
+		t.Errorf("describeFilter = %q, want %q", got, want)
 	}
 }

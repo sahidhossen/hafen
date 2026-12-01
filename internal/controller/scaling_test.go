@@ -40,11 +40,13 @@ import (
 )
 
 // fakeMetrics serves a vLLM load or an error per pod name. With queueMetric
-// set it serves a custom runtime that exposes only that queue gauge.
+// set it serves a custom runtime that exposes only that queue gauge, and with
+// empty set as well no series at all, as TEI does before its first request.
 type fakeMetrics struct {
 	mu          sync.Mutex
 	model       string
 	queueMetric string
+	empty       bool
 	loads       map[string]vllmLoad
 	errs        map[string]error
 }
@@ -76,7 +78,11 @@ func (f *fakeMetrics) ScrapeAll(_ context.Context, targets []metrics.Target, _ i
 			out[i].Sample = vllmSample(f.model, f.loads[t.Name])
 			continue
 		}
-		sample, err := metrics.Parse(fmt.Appendf(nil, "%s %g\n", f.queueMetric, f.loads[t.Name].waiting), "")
+		body := fmt.Appendf(nil, "%s %g\n", f.queueMetric, f.loads[t.Name].waiting)
+		if f.empty {
+			body = nil
+		}
+		sample, err := metrics.Parse(body, "")
 		if err != nil {
 			panic(err)
 		}
@@ -445,6 +451,64 @@ var _ = Describe("Stable autoscaling", func() {
 		advance(30 * time.Second)
 		reconcileOnce()
 		Expect(replicas()).To(BeZero())
+	})
+
+	It("warns once per pod when the queue metric is missing, apart from failed scrapes", func() {
+		queueEvents := func() []string {
+			var out []string
+			for _, e := range drainEvents(recorder) {
+				if strings.HasPrefix(e, "Warning "+eventQueueMetricMissing+" ") {
+					out = append(out, e)
+				}
+			}
+			return out
+		}
+		createCustom(servingv1alpha1.ScalingSpec{MinReplicas: new(int32(1)), MaxReplicas: new(int32(3))})
+		reconcileOnce()
+		By("serving no series at all, as TEI does before its first request")
+		source.empty = true
+		addPod("a", vllmLoad{waiting: 40})
+		addPod("b", vllmLoad{waiting: 40})
+		setDeploymentStatus(2)
+		reconcileOnce()
+		Expect(queueEvents()).To(BeEmpty(), "an empty scrape is a server that has not served yet")
+
+		By("serving a metric name that differs from engine.queueDepthMetric")
+		source.empty = false
+		source.queueMetric = "te_queue_depth"
+		advance(interval)
+		reconcileOnce()
+		Expect(queueEvents()).To(ConsistOf("Warning QueueMetricMissing pods " + md.Name + "-a, " + md.Name +
+			"-b expose no te_queue_size series, so their queue depth counts as 0"))
+		Expect(replicas()).To(Equal(int32(1)), "a missing queue counts as empty")
+
+		for range 2 {
+			advance(interval)
+			reconcileOnce()
+		}
+		Expect(queueEvents()).To(BeEmpty(), "warned once, not on every tick")
+
+		By("failing the scrape, which is not a missing metric")
+		source.fail(md.Name + "-a")
+		advance(interval)
+		reconcileOnce()
+		setLoad("a", vllmLoad{waiting: 40})
+		advance(interval)
+		reconcileOnce()
+		Expect(queueEvents()).To(BeEmpty(), "a failed scrape neither clears nor repeats the warning")
+
+		By("exposing the metric, which clears the warning")
+		source.queueMetric = "te_queue_size"
+		advance(interval)
+		reconcileOnce()
+		Expect(queueEvents()).To(BeEmpty())
+		Expect(replicas()).To(Equal(int32(3)), "the queue counts once the metric is there")
+
+		By("losing the metric again, which warns again")
+		source.queueMetric = "te_queue_depth"
+		advance(interval)
+		reconcileOnce()
+		Expect(queueEvents()).To(HaveLen(1))
 	})
 
 	It("does not scale to zero while the router cannot be read", func() {

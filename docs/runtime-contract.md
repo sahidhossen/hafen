@@ -93,7 +93,7 @@ Readiness and liveness time out after 5 seconds. Do not return `200` before the 
 
 Scaling needs one gauge that counts requests waiting in your server, per pod. Name it with `engine.queueDepthMetric`. The value should be the number of requests accepted but not yet being processed, so 0 when idle. Hafen sums every series with that name in the pod, ignores labels, and skips `NaN` and infinite values. Then it aims for `scaling.targetQueueDepth` waiting requests per pod (default 5).
 
-If `queueDepthMetric` is unset, or the pod does not expose it, the operator reads it as 0 without an error. The model serves, but it never scales up.
+If `queueDepthMetric` is unset, the operator reads the queue as 0. The model serves, but it never scales up. If it is set and a ready pod serves metrics but none named `queueDepthMetric`, the queue also counts as 0, and the operator emits one `QueueMetricMissing` Warning event on the ModelDeployment naming the metric and the pods, once until the metric comes back. A pod whose `/metrics` is still empty, as TEI's is until its first request, is not warned about.
 
 Hafen reads no other metric from a custom runtime. Idle detection for `scaling.scaleToZeroAfter` sees traffic through this gauge and through the router: its pending count, its per-model request counter and its in-flight request count. So a server whose queue is always empty at scrape time stays up while requests reach it through the router, including one long request that has not finished yet. Requests sent straight to the pod, around the router, are not seen.
 
@@ -209,7 +209,7 @@ kubectl logs <pod>
 
 **The model never scales.**
 
-- `engine.queueDepthMetric` is unset, or does not match a metric name on `/metrics`. Check from inside the cluster: `kubectl exec <pod> -- curl -s localhost:<port>/metrics | grep <name>`. A missing metric counts as 0 and gives no error.
+- `engine.queueDepthMetric` is unset, or does not match a metric name on `/metrics`. Check from inside the cluster: `kubectl exec <pod> -- curl -s localhost:<port>/metrics | grep <name>`. A missing metric counts as 0. When `/metrics` serves other series, a `QueueMetricMissing` Warning event names the metric and the pods (`kubectl describe modeldeployment <name>`).
 - The gauge is always 0 because the server answers faster than the queue builds. Lower `scaling.targetQueueDepth`.
 - `kubectl get events --field-selector reason=ScaledUp` shows the queue depth behind each decision.
 

@@ -17,6 +17,11 @@ limitations under the License.
 package controller
 
 import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
 	"k8s.io/apimachinery/pkg/types"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
@@ -53,6 +58,7 @@ func metricFilter(md *servingv1alpha1.ModelDeployment) metrics.Filter {
 // podScrape is the scrape of one running pod on one tick.
 type podScrape struct {
 	uid    types.UID
+	pod    string
 	sample metrics.Sample
 	err    error
 }
@@ -147,4 +153,55 @@ func routerTraffic(prev map[string]map[string]float64, load RouterLoad) (bool, m
 		}
 	}
 	return seen, next
+}
+
+// queueMetricChanges finds the answering pods whose scrape has no series of
+// the queue metric n.Waiting, which the scaler would silently count as an
+// empty queue. prev holds the pods that had none on the last tick. It returns
+// the pods that lost the metric since, the pods that have it again, and the
+// pods to compare the next tick against. A pod whose scrape failed or held no
+// series at all keeps its last state: a failed scrape says nothing about the
+// metric, and TEI serves an empty /metrics until its first request, so an
+// empty scrape is a server that has not served yet, not a wrong metric name.
+// Without a queue metric, as for a custom runtime that does not scale on
+// queue depth, nothing is missing.
+func queueMetricChanges(
+	scrapes []podScrape, n metrics.Names, f metrics.Filter, prev map[types.UID]bool,
+) (lost, found []string, next map[types.UID]bool) {
+	next = map[types.UID]bool{}
+	if n.Waiting == "" {
+		return nil, nil, next
+	}
+	for _, ps := range scrapes {
+		if ps.err != nil || ps.sample.Empty() {
+			if prev[ps.uid] {
+				next[ps.uid] = true
+			}
+			continue
+		}
+		_, ok := ps.sample.Waiting(n, f)
+		switch {
+		case !ok && !prev[ps.uid]:
+			lost = append(lost, ps.pod)
+		case ok && prev[ps.uid]:
+			found = append(found, ps.pod)
+		}
+		if !ok {
+			next[ps.uid] = true
+		}
+	}
+	return lost, found, next
+}
+
+// describeFilter renders f as Prometheus label matchers, such as
+// {model_name="chat"}, or an empty string when f selects every series.
+func describeFilter(f metrics.Filter) string {
+	if len(f) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(f))
+	for _, k := range slices.Sorted(maps.Keys(f)) {
+		parts = append(parts, fmt.Sprintf("%s=%q", k, f[k]))
+	}
+	return "{" + strings.Join(parts, ",") + "}"
 }
