@@ -11,10 +11,31 @@ spec:
     kind: ModelDeployment
     listKind: ModelDeploymentList
     plural: modeldeployments
+    shortNames:
+    - md
     singular: modeldeployment
   scope: Namespaced
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.runtime
+      name: Runtime
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.stable.readyReplicas
+      name: Ready
+      type: integer
+    - jsonPath: .status.traffic.canaryWeight
+      name: Canary
+      type: integer
+    - jsonPath: .status.endpoint
+      name: Endpoint
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
         description: ModelDeployment deploys and serves one model on the cluster.
@@ -38,10 +59,238 @@ spec:
             type: object
           spec:
             description: spec defines the desired state of ModelDeployment
+            properties:
+              engine:
+                description: engine overrides the runtime image and flags.
+                properties:
+                  args:
+                    description: args are extra flags passed to the runtime, for example
+                      to enable tool calling.
+                    items:
+                      maxLength: 1024
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  image:
+                    description: image replaces the default runtime image.
+                    maxLength: 512
+                    type: string
+                type: object
+              model:
+                description: model is the stable model version.
+                properties:
+                  revision:
+                    default: main
+                    description: revision is the branch, tag or commit of the model
+                      repository.
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  source:
+                    description: |-
+                      source is the model location. Only Hugging Face repositories in the form
+                      hf://<org>/<name> are supported for now; other sources may be added later.
+                    maxLength: 253
+                    pattern: ^hf://[^/]+/[^/]+$
+                    type: string
+                required:
+                - source
+                type: object
+              resources:
+                description: resources sets GPU count and memory per pod.
+                properties:
+                  gpu:
+                    description: gpu is the number of GPUs per pod. 0 runs the model
+                      on CPU.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: memory is the memory request and limit per pod.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
+              rollout:
+                description: rollout describes a canary rollout of a new model version.
+                properties:
+                  analysis:
+                    default: {}
+                    description: analysis holds the limits that decide promote or
+                      rollback.
+                    properties:
+                      interval:
+                        default: 1m
+                        description: interval is how often the canary is checked.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: interval must be a positive duration such as 30s
+                            or 5m
+                          rule: duration(self) > duration('0s')
+                      maxErrorRatePercent:
+                        default: 2
+                        description: |-
+                          maxErrorRatePercent is the highest allowed share of failed requests, in
+                          percent. 0 rolls back on any failed request.
+                        format: int32
+                        maximum: 100
+                        minimum: 0
+                        type: integer
+                      maxP95TTFT:
+                        default: 800ms
+                        description: maxP95TTFT is the highest allowed p95 time to
+                          first token.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: maxP95TTFT must be a positive duration such as
+                            30s or 5m
+                          rule: duration(self) > duration('0s')
+                      promoteAfter:
+                        default: 10m
+                        description: promoteAfter is how long the canary must stay
+                          healthy before it is promoted.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: promoteAfter must be a positive duration such as
+                            30s or 5m
+                          rule: duration(self) > duration('0s')
+                    type: object
+                  canary:
+                    description: canary is the new version and its traffic share.
+                    properties:
+                      model:
+                        description: model is the new model version.
+                        properties:
+                          revision:
+                            default: main
+                            description: revision is the branch, tag or commit of
+                              the model repository.
+                            maxLength: 128
+                            minLength: 1
+                            type: string
+                          source:
+                            description: |-
+                              source is the model location. Only Hugging Face repositories in the form
+                              hf://<org>/<name> are supported for now; other sources may be added later.
+                            maxLength: 253
+                            pattern: ^hf://[^/]+/[^/]+$
+                            type: string
+                        required:
+                        - source
+                        type: object
+                      weight:
+                        default: 10
+                        description: weight is the percent of traffic sent to the
+                          canary.
+                        format: int32
+                        maximum: 99
+                        minimum: 1
+                        type: integer
+                    required:
+                    - model
+                    type: object
+                type: object
+              runtime:
+                description: runtime is the model server, vllm or custom.
+                enum:
+                - vllm
+                - custom
+                type: string
+              scaling:
+                default: {}
+                description: scaling sets the replica range, scale targets and timeouts.
+                properties:
+                  coldStartTimeout:
+                    default: 180s
+                    description: |-
+                      coldStartTimeout is how long the router holds a request while a pod starts
+                      from zero before it answers 503.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: coldStartTimeout must be a positive duration such as
+                        30s or 5m
+                      rule: duration(self) > duration('0s')
+                  maxKvCacheUsagePercent:
+                    default: 80
+                    description: |-
+                      maxKvCacheUsagePercent is the KV cache usage, in percent, above which the
+                      operator adds a replica.
+                    format: int32
+                    maximum: 100
+                    minimum: 1
+                    type: integer
+                  maxReplicas:
+                    default: 1
+                    description: |-
+                      maxReplicas is the highest replica count. It defaults to 1, so setting
+                      minReplicas above 1 also needs maxReplicas.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  minReplicas:
+                    default: 1
+                    description: |-
+                      minReplicas is the lowest replica count. 0 allows scale to zero. Values
+                      above 1 need maxReplicas to be set too, since it defaults to 1.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  scaleToZeroAfter:
+                    default: 15m
+                    description: |-
+                      scaleToZeroAfter is how long a deployment must see no traffic before it
+                      scales to zero. Only used when minReplicas is 0.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: scaleToZeroAfter must be a positive duration such as
+                        30s or 5m
+                      rule: duration(self) > duration('0s')
+                  targetQueueDepth:
+                    default: 5
+                    description: targetQueueDepth is the number of waiting requests
+                      per pod the operator aims for.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: minReplicas must be less than or equal to maxReplicas
+                  rule: '!has(self.minReplicas) || !has(self.maxReplicas) || self.minReplicas
+                    <= self.maxReplicas'
+            required:
+            - model
+            - runtime
             type: object
+            x-kubernetes-validations:
+            - message: rollout.canary.model must differ from model in source or revision
+              rule: '!has(self.rollout) || !has(self.rollout.canary) || self.rollout.canary.model.source
+                != self.model.source || self.rollout.canary.model.revision != self.model.revision'
           status:
             description: status defines the observed state of ModelDeployment
             properties:
+              canary:
+                description: canary reports the pods of the canary version, when a
+                  rollout is running.
+                properties:
+                  readyReplicas:
+                    description: readyReplicas is the number of pods for this version
+                      that are ready to serve.
+                    format: int32
+                    type: integer
+                  replicas:
+                    description: replicas is the number of pods for this version.
+                    format: int32
+                    type: integer
+                  revision:
+                    description: revision is the model revision this version serves.
+                    type: string
+                  source:
+                    description: source is the model source this version serves.
+                    type: string
+                type: object
               conditions:
                 description: conditions describe the current state of the ModelDeployment.
                 items:
@@ -102,6 +351,81 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              endpoint:
+                description: endpoint is the OpenAI-compatible URL that serves this
+                  model.
+                type: string
+              lastRollout:
+                description: lastRollout records the outcome of the most recent rollout.
+                properties:
+                  reason:
+                    description: reason explains the result, for example which limit
+                      was breached.
+                    type: string
+                  result:
+                    description: result is Promoted or RolledBack.
+                    enum:
+                    - Promoted
+                    - RolledBack
+                    type: string
+                  time:
+                    description: time is when the rollout finished.
+                    format: date-time
+                    type: string
+                  version:
+                    description: version is the canary model source that was rolled
+                      out.
+                    type: string
+                type: object
+              observedGeneration:
+                description: observedGeneration is the spec generation this status
+                  describes.
+                format: int64
+                type: integer
+              phase:
+                description: phase is a short summary of the deployment state.
+                enum:
+                - Pending
+                - Loading
+                - Ready
+                - Scaling
+                - RollingOut
+                - RolledBack
+                - Failed
+                type: string
+              stable:
+                description: stable reports the pods of the stable version.
+                properties:
+                  readyReplicas:
+                    description: readyReplicas is the number of pods for this version
+                      that are ready to serve.
+                    format: int32
+                    type: integer
+                  replicas:
+                    description: replicas is the number of pods for this version.
+                    format: int32
+                    type: integer
+                  revision:
+                    description: revision is the model revision this version serves.
+                    type: string
+                  source:
+                    description: source is the model source this version serves.
+                    type: string
+                type: object
+              traffic:
+                description: traffic is the current split between stable and canary.
+                properties:
+                  canaryWeight:
+                    description: canaryWeight is the percent of traffic sent to the
+                      canary.
+                    format: int32
+                    type: integer
+                  stableWeight:
+                    description: stableWeight is the percent of traffic sent to the
+                      stable version.
+                    format: int32
+                    type: integer
+                type: object
             type: object
         required:
         - spec

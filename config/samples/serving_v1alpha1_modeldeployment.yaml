@@ -4,5 +4,32 @@ metadata:
   labels:
     app.kubernetes.io/name: hafen
     app.kubernetes.io/managed-by: kustomize
-  name: modeldeployment-sample
-spec: {}
+  name: support-bot
+spec:
+  runtime: vllm
+  model:
+    source: hf://Qwen/Qwen3-0.6B
+    revision: main
+  engine:
+    image: ""
+    args: []
+  resources:
+    gpu: 1
+    memory: 16Gi
+  scaling:
+    minReplicas: 0
+    maxReplicas: 4
+    targetQueueDepth: 5
+    maxKvCacheUsagePercent: 80
+    scaleToZeroAfter: 15m
+    coldStartTimeout: 180s
+  rollout:
+    canary:
+      model:
+        source: hf://Qwen/Qwen3.5-0.8B
+      weight: 10
+    analysis:
+      interval: 1m
+      maxP95TTFT: 800ms
+      maxErrorRatePercent: 2
+      promoteAfter: 10m

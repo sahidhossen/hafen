@@ -17,25 +17,323 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+// Runtime names the model server that runs inside each pod.
+// +kubebuilder:validation:Enum=vllm;custom
+type Runtime string
+
+const (
+	// RuntimeVLLM runs the model with vLLM.
+	RuntimeVLLM Runtime = "vllm"
+	// RuntimeCustom runs a user-supplied image that follows the runtime contract.
+	RuntimeCustom Runtime = "custom"
+)
+
+// ModelSource says where the model weights come from.
+type ModelSource struct {
+	// source is the model location. Only Hugging Face repositories in the form
+	// hf://<org>/<name> are supported for now; other sources may be added later.
+	// +required
+	// +kubebuilder:validation:Pattern=`^hf://[^/]+/[^/]+$`
+	// +kubebuilder:validation:MaxLength=253
+	Source string `json:"source"`
+
+	// revision is the branch, tag or commit of the model repository.
+	// +optional
+	// +kubebuilder:default=main
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	Revision string `json:"revision,omitempty"`
+}
+
+// EngineSpec overrides how the runtime is started.
+type EngineSpec struct {
+	// image replaces the default runtime image.
+	// +optional
+	// +kubebuilder:validation:MaxLength=512
+	Image string `json:"image,omitempty"`
+
+	// args are extra flags passed to the runtime, for example to enable tool calling.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=1024
+	Args []string `json:"args,omitempty"`
+}
+
+// ResourcesSpec sets the compute each model pod gets.
+type ResourcesSpec struct {
+	// gpu is the number of GPUs per pod. 0 runs the model on CPU.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	GPU int32 `json:"gpu,omitempty"`
+
+	// memory is the memory request and limit per pod.
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
+}
+
+// ScalingSpec controls how the operator scales model pods.
+// +kubebuilder:validation:XValidation:rule="!has(self.minReplicas) || !has(self.maxReplicas) || self.minReplicas <= self.maxReplicas",message="minReplicas must be less than or equal to maxReplicas"
+type ScalingSpec struct {
+	// minReplicas is the lowest replica count. 0 allows scale to zero. Values
+	// above 1 need maxReplicas to be set too, since it defaults to 1.
+	// +optional
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=0
+	MinReplicas *int32 `json:"minReplicas,omitempty"`
+
+	// maxReplicas is the highest replica count. It defaults to 1, so setting
+	// minReplicas above 1 also needs maxReplicas.
+	// +optional
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	MaxReplicas *int32 `json:"maxReplicas,omitempty"`
+
+	// targetQueueDepth is the number of waiting requests per pod the operator aims for.
+	// +optional
+	// +kubebuilder:default=5
+	// +kubebuilder:validation:Minimum=1
+	TargetQueueDepth *int32 `json:"targetQueueDepth,omitempty"`
+
+	// maxKvCacheUsagePercent is the KV cache usage, in percent, above which the
+	// operator adds a replica.
+	// +optional
+	// +kubebuilder:default=80
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100
+	MaxKVCacheUsagePercent *int32 `json:"maxKvCacheUsagePercent,omitempty"`
+
+	// scaleToZeroAfter is how long a deployment must see no traffic before it
+	// scales to zero. Only used when minReplicas is 0.
+	// +optional
+	// +kubebuilder:default="15m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="scaleToZeroAfter must be a positive duration such as 30s or 5m"
+	ScaleToZeroAfter *metav1.Duration `json:"scaleToZeroAfter,omitempty"`
+
+	// coldStartTimeout is how long the router holds a request while a pod starts
+	// from zero before it answers 503.
+	// +optional
+	// +kubebuilder:default="180s"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="coldStartTimeout must be a positive duration such as 30s or 5m"
+	ColdStartTimeout *metav1.Duration `json:"coldStartTimeout,omitempty"`
+}
+
+// CanarySpec describes the new version under test.
+type CanarySpec struct {
+	// model is the new model version.
+	// +required
+	Model ModelSource `json:"model"`
+
+	// weight is the percent of traffic sent to the canary.
+	// +optional
+	// +kubebuilder:default=10
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=99
+	Weight int32 `json:"weight,omitempty"`
+}
+
+// AnalysisSpec holds the health limits that decide promote or rollback.
+type AnalysisSpec struct {
+	// interval is how often the canary is checked.
+	// +optional
+	// +kubebuilder:default="1m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="interval must be a positive duration such as 30s or 5m"
+	Interval *metav1.Duration `json:"interval,omitempty"`
+
+	// maxP95TTFT is the highest allowed p95 time to first token.
+	// +optional
+	// +kubebuilder:default="800ms"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="maxP95TTFT must be a positive duration such as 30s or 5m"
+	MaxP95TTFT *metav1.Duration `json:"maxP95TTFT,omitempty"`
+
+	// maxErrorRatePercent is the highest allowed share of failed requests, in
+	// percent. 0 rolls back on any failed request.
+	// +optional
+	// +kubebuilder:default=2
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	MaxErrorRatePercent *int32 `json:"maxErrorRatePercent,omitempty"`
+
+	// promoteAfter is how long the canary must stay healthy before it is promoted.
+	// +optional
+	// +kubebuilder:default="10m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="promoteAfter must be a positive duration such as 30s or 5m"
+	PromoteAfter *metav1.Duration `json:"promoteAfter,omitempty"`
+}
+
+// RolloutSpec describes a canary rollout of a new model version.
+type RolloutSpec struct {
+	// canary is the new version and its traffic share.
+	// +optional
+	Canary *CanarySpec `json:"canary,omitempty"`
+
+	// analysis holds the limits that decide promote or rollback.
+	// +optional
+	// +kubebuilder:default={}
+	Analysis *AnalysisSpec `json:"analysis,omitempty"`
+}
+
 // ModelDeploymentSpec defines the desired state of ModelDeployment.
-// Fields are added in later milestones.
-type ModelDeploymentSpec struct{}
+// +kubebuilder:validation:XValidation:rule="!has(self.rollout) || !has(self.rollout.canary) || self.rollout.canary.model.source != self.model.source || self.rollout.canary.model.revision != self.model.revision",message="rollout.canary.model must differ from model in source or revision"
+type ModelDeploymentSpec struct {
+	// runtime is the model server, vllm or custom.
+	// +required
+	Runtime Runtime `json:"runtime"`
+
+	// model is the stable model version.
+	// +required
+	Model ModelSource `json:"model"`
+
+	// engine overrides the runtime image and flags.
+	// +optional
+	Engine *EngineSpec `json:"engine,omitempty"`
+
+	// resources sets GPU count and memory per pod.
+	// +optional
+	Resources *ResourcesSpec `json:"resources,omitempty"`
+
+	// scaling sets the replica range, scale targets and timeouts.
+	// +optional
+	// +kubebuilder:default={}
+	Scaling *ScalingSpec `json:"scaling,omitempty"`
+
+	// rollout describes a canary rollout of a new model version.
+	// +optional
+	Rollout *RolloutSpec `json:"rollout,omitempty"`
+}
+
+// Phase is a short summary of where a ModelDeployment is in its lifecycle.
+// +kubebuilder:validation:Enum=Pending;Loading;Ready;Scaling;RollingOut;RolledBack;Failed
+type Phase string
+
+const (
+	// PhasePending means the deployment has been accepted but no pod has started.
+	PhasePending Phase = "Pending"
+	// PhaseLoading means pods are downloading or loading the model.
+	PhaseLoading Phase = "Loading"
+	// PhaseReady means the stable version is serving traffic.
+	PhaseReady Phase = "Ready"
+	// PhaseScaling means the replica count is changing.
+	PhaseScaling Phase = "Scaling"
+	// PhaseRollingOut means a canary is receiving traffic.
+	PhaseRollingOut Phase = "RollingOut"
+	// PhaseRolledBack means the last canary breached a limit and was removed.
+	PhaseRolledBack Phase = "RolledBack"
+	// PhaseFailed means the deployment cannot make progress without a change.
+	PhaseFailed Phase = "Failed"
+)
+
+// RolloutResult is the outcome of a finished rollout.
+// +kubebuilder:validation:Enum=Promoted;RolledBack
+type RolloutResult string
+
+const (
+	// RolloutPromoted means the canary became the stable version.
+	RolloutPromoted RolloutResult = "Promoted"
+	// RolloutRolledBack means the canary was removed after a breach.
+	RolloutRolledBack RolloutResult = "RolledBack"
+)
+
+// VersionStatus reports the pods of one model version.
+type VersionStatus struct {
+	// source is the model source this version serves.
+	// +optional
+	Source string `json:"source,omitempty"`
+
+	// revision is the model revision this version serves.
+	// +optional
+	Revision string `json:"revision,omitempty"`
+
+	// replicas is the number of pods for this version.
+	// +optional
+	Replicas int32 `json:"replicas,omitempty"`
+
+	// readyReplicas is the number of pods for this version that are ready to serve.
+	// +optional
+	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
+}
+
+// TrafficStatus is the current traffic split, read by the router.
+type TrafficStatus struct {
+	// stableWeight is the percent of traffic sent to the stable version.
+	// +optional
+	StableWeight int32 `json:"stableWeight,omitempty"`
+
+	// canaryWeight is the percent of traffic sent to the canary.
+	// +optional
+	CanaryWeight int32 `json:"canaryWeight,omitempty"`
+}
+
+// LastRolloutStatus records the outcome of the most recent rollout.
+type LastRolloutStatus struct {
+	// version is the canary model source that was rolled out.
+	// +optional
+	Version string `json:"version,omitempty"`
+
+	// result is Promoted or RolledBack.
+	// +optional
+	Result RolloutResult `json:"result,omitempty"`
+
+	// reason explains the result, for example which limit was breached.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+
+	// time is when the rollout finished.
+	// +optional
+	Time metav1.Time `json:"time,omitzero"`
+}
 
 // ModelDeploymentStatus defines the observed state of ModelDeployment.
 type ModelDeploymentStatus struct {
+	// phase is a short summary of the deployment state.
+	// +optional
+	Phase Phase `json:"phase,omitempty"`
+
+	// observedGeneration is the spec generation this status describes.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// endpoint is the OpenAI-compatible URL that serves this model.
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
+
 	// conditions describe the current state of the ModelDeployment.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// stable reports the pods of the stable version.
+	// +optional
+	Stable VersionStatus `json:"stable,omitzero"`
+
+	// canary reports the pods of the canary version, when a rollout is running.
+	// +optional
+	Canary *VersionStatus `json:"canary,omitempty"`
+
+	// traffic is the current split between stable and canary.
+	// +optional
+	Traffic TrafficStatus `json:"traffic,omitzero"`
+
+	// lastRollout records the outcome of the most recent rollout.
+	// +optional
+	LastRollout *LastRolloutStatus `json:"lastRollout,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=md
+// +kubebuilder:printcolumn:name="Runtime",type=string,JSONPath=`.spec.runtime`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.stable.readyReplicas`
+// +kubebuilder:printcolumn:name="Canary",type=integer,JSONPath=`.status.traffic.canaryWeight`
+// +kubebuilder:printcolumn:name="Endpoint",type=string,JSONPath=`.status.endpoint`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // ModelDeployment deploys and serves one model on the cluster.
 type ModelDeployment struct {

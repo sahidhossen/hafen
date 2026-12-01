@@ -50,6 +50,10 @@ var _ = Describe("ModelDeployment Controller", func() {
 				resource := &servingv1alpha1.ModelDeployment{
 					Name:      resourceName,
 					Namespace: resourceNamespace,
+					Spec: servingv1alpha1.ModelDeploymentSpec{
+						Runtime: servingv1alpha1.RuntimeVLLM,
+						Model:   servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-0.6B"},
+					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}

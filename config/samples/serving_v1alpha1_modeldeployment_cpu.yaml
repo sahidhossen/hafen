@@ -1,0 +1,14 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  labels:
+    app.kubernetes.io/name: hafen
+    app.kubernetes.io/managed-by: kustomize
+  name: tiny-cpu
+spec:
+  runtime: vllm
+  model:
+    source: hf://Qwen/Qwen3-0.6B
+  resources:
+    gpu: 0
+    memory: 4Gi
