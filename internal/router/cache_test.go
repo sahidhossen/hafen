@@ -131,6 +131,23 @@ func TestCacheDirectoryEnvtest(t *testing.T) {
 		t.Fatalf("got endpoints %v, want %v", addrs, want)
 	}
 
+	changed := make(chan string, 64)
+	if err := WatchModels(ctx, c, ModelEvents{
+		Changed:        func(m types.NamespacedName) { changed <- "changed " + m.String() },
+		ModelDeleted:   func(m types.NamespacedName) { changed <- "deleted " + m.String() },
+		VersionDeleted: func(m types.NamespacedName, v string) { changed <- "deleted " + m.String() + " " + v },
+	}); err != nil {
+		t.Fatalf("watch models: %v", err)
+	}
+	slice := endpointSlice("llama-stable-abc",
+		map[string]string{discoveryv1.LabelServiceName: "llama-stable", LabelModelDeployment: "llama"}, "10.0.1.1")
+	mustCreate(t, k8s, slice)
+	expectEvent(t, changed, "changed team-a/llama")
+	if err := k8s.Delete(ctx, slice); err != nil {
+		t.Fatal(err)
+	}
+	expectEvent(t, changed, "deleted team-a/llama stable")
+
 	infos, err := d.Models(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +159,11 @@ func TestCacheDirectoryEnvtest(t *testing.T) {
 	if want := []string{"qwen", "team-a/llama", "team-b/llama"}; !slices.Equal(ids, want) {
 		t.Fatalf("got models %v, want %v", ids, want)
 	}
+
+	if err := k8s.Delete(ctx, &servingv1alpha1.ModelDeployment{Namespace: "team-b", Name: "llama"}); err != nil {
+		t.Fatal(err)
+	}
+	expectEvent(t, changed, "deleted team-b/llama")
 }
 
 func endpointSlice(name string, labels map[string]string, addrs ...string) *discoveryv1.EndpointSlice {
@@ -183,5 +205,20 @@ func eventually(t *testing.T, check func() error) {
 			t.Fatalf("condition not met: %v", err)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// expectEvent reads events until want arrives.
+func expectEvent(t *testing.T, events <-chan string, want string) {
+	t.Helper()
+	for {
+		select {
+		case got := <-events:
+			if got == want {
+				return
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no event %q", want)
+		}
 	}
 }

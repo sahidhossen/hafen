@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
+	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -58,6 +59,9 @@ type Model struct {
 	types.NamespacedName
 	Created time.Time
 	Traffic servingv1alpha1.TrafficStatus
+	// ColdStartTimeout is how long requests are held while the model has
+	// no ready endpoint. Zero means DefaultColdStartTimeout.
+	ColdStartTimeout time.Duration
 }
 
 // ModelInfo is one entry of the model list.
@@ -112,6 +116,108 @@ func SetupCache(ctx context.Context, c cache.Cache) error {
 		}
 	}
 	return nil
+}
+
+// ModelEvents receives the changes WatchModels sees. Nil fields are skipped.
+type ModelEvents struct {
+	// Changed is called for every add, update and delete of a
+	// ModelDeployment or of one of its EndpointSlices.
+	Changed func(model types.NamespacedName)
+	// ModelDeleted is called when a ModelDeployment is deleted.
+	ModelDeleted func(model types.NamespacedName)
+	// VersionDeleted is called when the last EndpointSlice of a version
+	// Service is deleted, which happens when the Service is.
+	VersionDeleted func(model types.NamespacedName, version string)
+}
+
+// WatchModels registers handlers on the ModelDeployment and EndpointSlice
+// informers of c that report changes to events.
+func WatchModels(ctx context.Context, c cache.Cache, events ModelEvents) error {
+	changed := func(m types.NamespacedName) {
+		if events.Changed != nil {
+			events.Changed(m)
+		}
+	}
+
+	mdInf, err := c.GetInformer(ctx, &servingv1alpha1.ModelDeployment{})
+	if err != nil {
+		return fmt.Errorf("get model deployment informer: %w", err)
+	}
+	onModel := func(obj any) {
+		if md, ok := unwrapTombstone(obj).(*servingv1alpha1.ModelDeployment); ok {
+			changed(types.NamespacedName{Namespace: md.Namespace, Name: md.Name})
+		}
+	}
+	if _, err := mdInf.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
+		AddFunc:    onModel,
+		UpdateFunc: func(_, obj any) { onModel(obj) },
+		DeleteFunc: func(obj any) {
+			md, ok := unwrapTombstone(obj).(*servingv1alpha1.ModelDeployment)
+			if !ok {
+				return
+			}
+			m := types.NamespacedName{Namespace: md.Namespace, Name: md.Name}
+			changed(m)
+			if events.ModelDeleted != nil {
+				events.ModelDeleted(m)
+			}
+		},
+	}); err != nil {
+		return fmt.Errorf("watch model deployments: %w", err)
+	}
+
+	sliceInf, err := c.GetInformer(ctx, &discoveryv1.EndpointSlice{})
+	if err != nil {
+		return fmt.Errorf("get endpoint slice informer: %w", err)
+	}
+	onSlice := func(obj any) {
+		if s, ok := unwrapTombstone(obj).(*discoveryv1.EndpointSlice); ok && s.Labels[LabelModelDeployment] != "" {
+			changed(types.NamespacedName{Namespace: s.Namespace, Name: s.Labels[LabelModelDeployment]})
+		}
+	}
+	if _, err := sliceInf.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
+		AddFunc:    onSlice,
+		UpdateFunc: func(_, obj any) { onSlice(obj) },
+		DeleteFunc: func(obj any) {
+			onSlice(obj)
+			if events.VersionDeleted != nil {
+				versionGone(ctx, c, obj, events.VersionDeleted)
+			}
+		},
+	}); err != nil {
+		return fmt.Errorf("watch endpoint slices: %w", err)
+	}
+	return nil
+}
+
+// versionGone calls deleted when obj was the last EndpointSlice of its
+// version Service. The informer removes a slice from the cache before it calls
+// the delete handlers, so the cache no longer lists it.
+func versionGone(ctx context.Context, r client.Reader, obj any, deleted func(types.NamespacedName, string)) {
+	s, ok := unwrapTombstone(obj).(*discoveryv1.EndpointSlice)
+	if !ok {
+		return
+	}
+	name, svc := s.Labels[LabelModelDeployment], s.Labels[discoveryv1.LabelServiceName]
+	version, ok := strings.CutPrefix(svc, name+"-")
+	if name == "" || !ok || version == "" {
+		return
+	}
+	var rest discoveryv1.EndpointSliceList
+	if err := r.List(ctx, &rest, client.InNamespace(s.Namespace),
+		client.MatchingLabels{discoveryv1.LabelServiceName: svc}, client.UnsafeDisableDeepCopy); err != nil || len(rest.Items) > 0 {
+		return
+	}
+	deleted(types.NamespacedName{Namespace: s.Namespace, Name: name}, version)
+}
+
+// unwrapTombstone returns the object a delete event carries, which is wrapped
+// when the informer missed the delete and only noticed it on a relist.
+func unwrapTombstone(obj any) any {
+	if t, ok := obj.(toolscache.DeletedFinalStateUnknown); ok {
+		return t.Obj
+	}
+	return obj
 }
 
 func indexModelName(obj client.Object) []string {
@@ -179,11 +285,15 @@ func (d *CacheDirectory) Models(ctx context.Context) ([]ModelInfo, error) {
 }
 
 func toModel(md *servingv1alpha1.ModelDeployment) Model {
-	return Model{
+	m := Model{
 		Namespace: md.Namespace, Name: md.Name,
 		Created: md.CreationTimestamp.Time,
 		Traffic: md.Status.Traffic,
 	}
+	if s := md.Spec.Scaling; s != nil && s.ColdStartTimeout != nil {
+		m.ColdStartTimeout = s.ColdStartTimeout.Duration
+	}
+	return m
 }
 
 // modelInfos names each model by its bare name when that is unique and by

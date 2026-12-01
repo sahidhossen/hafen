@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -25,6 +26,13 @@ const (
 	DefaultMaxBodyBytes = 10 << 20
 	// DefaultRetryAfter is sent with 503 when a model has no ready endpoint.
 	DefaultRetryAfter = 5 * time.Second
+	// DefaultColdStartTimeout is how long a request is held for a model
+	// whose ModelDeployment does not set scaling.coldStartTimeout. It matches
+	// the CRD default.
+	DefaultColdStartTimeout = 180 * time.Second
+	// DefaultMaxPendingPerModel bounds the requests held for one model, so a
+	// burst against a cold model cannot exhaust the router's memory.
+	DefaultMaxPendingPerModel = 1000
 )
 
 // Route is the model version a request is sent to.
@@ -46,6 +54,13 @@ type Observer interface {
 	// FirstByte is called when the first response body byte is written.
 	FirstByte(r Route, sinceStart time.Duration)
 	Finished(r Route, status int, sinceStart time.Duration)
+	// Rejected is called for a routed request the router answers itself,
+	// without proxying it.
+	Rejected(r Route, status int)
+	// HoldStarted and HoldEnded bracket the time a request waits for model
+	// to get a ready endpoint.
+	HoldStarted(model types.NamespacedName)
+	HoldEnded(model types.NamespacedName)
 }
 
 type nopObserver struct{}
@@ -53,6 +68,9 @@ type nopObserver struct{}
 func (nopObserver) Started(Route)                      {}
 func (nopObserver) FirstByte(Route, time.Duration)     {}
 func (nopObserver) Finished(Route, int, time.Duration) {}
+func (nopObserver) Rejected(Route, int)                {}
+func (nopObserver) HoldStarted(types.NamespacedName)   {}
+func (nopObserver) HoldEnded(types.NamespacedName)     {}
 
 // Config configures a Router. Directory is required.
 type Config struct {
@@ -62,6 +80,9 @@ type Config struct {
 	Observer     Observer
 	MaxBodyBytes int64
 	RetryAfter   time.Duration
+	// MaxPendingPerModel bounds the requests held for one model while it
+	// has no ready endpoint. Requests beyond it get 503 at once.
+	MaxPendingPerModel int
 	// Ready reports whether the router may receive traffic, typically once
 	// its caches have synced. Nil means always ready.
 	Ready     func() bool
@@ -74,6 +95,10 @@ type Router struct {
 	cfg   Config
 	proxy *httputil.ReverseProxy
 	mux   *http.ServeMux
+	holds *holds
+
+	draining  chan struct{}
+	drainOnce sync.Once
 }
 
 type targetKey struct{}
@@ -98,11 +123,14 @@ func New(cfg Config) (*Router, error) {
 	if cfg.RetryAfter <= 0 {
 		cfg.RetryAfter = DefaultRetryAfter
 	}
+	if cfg.MaxPendingPerModel <= 0 {
+		cfg.MaxPendingPerModel = DefaultMaxPendingPerModel
+	}
 	if cfg.Ready == nil {
 		cfg.Ready = func() bool { return true }
 	}
 
-	rt := &Router{cfg: cfg}
+	rt := &Router{cfg: cfg, holds: newHolds(cfg.MaxPendingPerModel), draining: make(chan struct{})}
 	rt.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(pr.In.Context().Value(targetKey{}).(*url.URL))
@@ -125,13 +153,37 @@ func New(cfg Config) (*Router, error) {
 	return rt, nil
 }
 
+// ModelChanged wakes the requests held for model, so they resolve it and
+// read its endpoints again. Call it on every change to the ModelDeployment or
+// its EndpointSlices, deletes included.
+func (rt *Router) ModelChanged(model types.NamespacedName) {
+	rt.holds.notify(model)
+}
+
+// Drain answers every held request with 503 and Retry-After, and fails the
+// readiness probe, so clients retry against another replica. Requests that
+// would be held afterwards get 503 at once. Call it before shutting down the
+// HTTP server, whose graceful shutdown would otherwise wait on held requests.
+func (rt *Router) Drain() {
+	rt.drainOnce.Do(func() { close(rt.draining) })
+}
+
+func (rt *Router) isDraining() bool {
+	select {
+	case <-rt.draining:
+		return true
+	default:
+		return false
+	}
+}
+
 // ServeHTTP implements http.Handler.
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rt.mux.ServeHTTP(w, r)
 }
 
 func (rt *Router) serveReady(w http.ResponseWriter, _ *http.Request) {
-	if !rt.cfg.Ready() {
+	if !rt.cfg.Ready() || rt.isDraining() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -176,10 +228,10 @@ func (rt *Router) serveInference(w http.ResponseWriter, r *http.Request) {
 	requested, err := parseModel(body)
 	switch {
 	case errors.Is(err, errModelMissing):
-		rt.writeError(w, http.StatusBadRequest, "you must provide a model parameter", "model", codeModelRequired)
+		rt.writeError(w, http.StatusBadRequest, "you must provide a model parameter", paramModel, codeModelRequired)
 		return
 	case errors.Is(err, errModelType):
-		rt.writeError(w, http.StatusBadRequest, "invalid model param, it must be a string", "model", codeModelInvalid)
+		rt.writeError(w, http.StatusBadRequest, "invalid model param, it must be a string", paramModel, codeModelInvalid)
 		return
 	case err != nil:
 		rt.writeError(w, http.StatusBadRequest, "request body is not valid JSON", "", codeInvalidJSON)
@@ -202,15 +254,11 @@ func (rt *Router) serveInference(w http.ResponseWriter, r *http.Request) {
 
 	route := Route{Model: model.NamespacedName, Version: rt.cfg.PickVersion(model)}
 	addrs, err := rt.cfg.Directory.Endpoints(ctx, route.Model, route.Version)
-	if err != nil {
-		rt.cfg.Log.Error(err, "Failed to list endpoints", "model", route.Model, "version", route.Version)
-		rt.writeError(w, http.StatusInternalServerError, "failed to find endpoints", "", "")
-		return
+	if err == nil && len(addrs) == 0 {
+		route, addrs, err = rt.hold(ctx, requested, model, route)
 	}
-	if len(addrs) == 0 {
-		rt.setRetryAfter(w)
-		rt.writeError(w, http.StatusServiceUnavailable,
-			fmt.Sprintf("model %s has no ready replicas", requested), "model", codeNoReadyEndpoint)
+	if err != nil {
+		rt.holdError(w, r, route, requested, err)
 		return
 	}
 
@@ -235,6 +283,101 @@ func (rt *Router) serveInference(w http.ResponseWriter, r *http.Request) {
 	rt.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(ctx, targetKey{}, target)))
 }
 
+var (
+	errHoldTimeout    = errors.New("no ready endpoint before the cold start timeout")
+	errTooManyPending = errors.New("too many requests held for the model")
+	errDraining       = errors.New("the router is shutting down")
+)
+
+func coldStartTimeout(m Model) time.Duration {
+	if m.ColdStartTimeout > 0 {
+		return m.ColdStartTimeout
+	}
+	return DefaultColdStartTimeout
+}
+
+// hold waits until the requested model has a ready endpoint, the timeout
+// passes, the client goes away or the router drains, which covers a model
+// scaling up from zero. Every wake resolves the model again, since it may have
+// been deleted or its traffic split may have changed. It returns the route the
+// request ends up on.
+func (rt *Router) hold(ctx context.Context, requested string, m Model, route Route) (Route, []string, error) {
+	key := m.NamespacedName
+	if rt.isDraining() {
+		return route, nil, errDraining
+	}
+	if !rt.holds.enter(key) {
+		return route, nil, errTooManyPending
+	}
+	defer rt.holds.leave(key)
+	rt.cfg.Observer.HoldStarted(key)
+	defer rt.cfg.Observer.HoldEnded(key)
+
+	start := time.Now()
+	timer := time.NewTimer(coldStartTimeout(m))
+	defer timer.Stop()
+	for {
+		wake := rt.holds.wakeup(key)
+		m, err := rt.cfg.Directory.Resolve(ctx, requested)
+		if err != nil {
+			return route, nil, err
+		}
+		route = Route{Model: m.NamespacedName, Version: rt.cfg.PickVersion(m)}
+		addrs, err := rt.cfg.Directory.Endpoints(ctx, route.Model, route.Version)
+		if err != nil || len(addrs) > 0 {
+			if err == nil {
+				rt.cfg.Log.V(1).Info("Released held request", "model", route.Model, "version", route.Version,
+					"waited", time.Since(start), "endpoints", len(addrs))
+			}
+			return route, addrs, err
+		}
+		select {
+		case <-wake:
+		case <-timer.C:
+			return route, nil, errHoldTimeout
+		case <-ctx.Done():
+			return route, nil, ctx.Err()
+		case <-rt.draining:
+			return route, nil, errDraining
+		}
+	}
+}
+
+func (rt *Router) holdError(w http.ResponseWriter, r *http.Request, route Route, requested string, err error) {
+	_, ambiguous := errors.AsType[*AmbiguousModelError](err)
+	switch {
+	case errors.Is(err, ErrModelNotFound) || ambiguous:
+		rt.resolveError(w, requested, err)
+	case errors.Is(err, errDraining):
+		rt.cfg.Observer.Rejected(route, http.StatusServiceUnavailable)
+		rt.setRetryAfter(w)
+		rt.writeError(w, http.StatusServiceUnavailable, "the router is shutting down, retry", "", codeNotReady)
+	case errors.Is(err, errHoldTimeout):
+		rt.cfg.Log.Info("Held request timed out", "model", route.Model, "version", route.Version,
+			"pending", rt.holds.pending(route.Model))
+		rt.reject(w, route, http.StatusServiceUnavailable,
+			fmt.Sprintf("model %s has no ready replicas", requested), codeNoReadyEndpoint)
+	case errors.Is(err, errTooManyPending):
+		rt.cfg.Log.Info("Too many held requests", "model", route.Model, "max", rt.cfg.MaxPendingPerModel)
+		rt.reject(w, route, http.StatusServiceUnavailable,
+			fmt.Sprintf("model %s is starting and has too many waiting requests", requested), codeTooManyPending)
+	case r.Context().Err() != nil:
+		rt.cfg.Log.V(1).Info("Client cancelled held request", "model", route.Model, "version", route.Version)
+		// The client is gone, so the status only reaches the observer.
+		rt.cfg.Observer.Rejected(route, 499)
+	default:
+		rt.cfg.Log.Error(err, "Failed to find endpoints", "model", route.Model, "version", route.Version)
+		rt.cfg.Observer.Rejected(route, http.StatusInternalServerError)
+		rt.writeError(w, http.StatusInternalServerError, "failed to find endpoints", "", "")
+	}
+}
+
+func (rt *Router) reject(w http.ResponseWriter, route Route, status int, msg, code string) {
+	rt.cfg.Observer.Rejected(route, status)
+	rt.setRetryAfter(w)
+	rt.writeError(w, status, msg, paramModel, code)
+}
+
 // ready answers 503 until the router's caches have synced, since an empty
 // cache would otherwise turn every model into a 404.
 func (rt *Router) ready(w http.ResponseWriter) bool {
@@ -252,12 +395,12 @@ func (rt *Router) setRetryAfter(w http.ResponseWriter) {
 
 func (rt *Router) resolveError(w http.ResponseWriter, requested string, err error) {
 	if amb, ok := errors.AsType[*AmbiguousModelError](err); ok {
-		rt.writeError(w, http.StatusBadRequest, amb.Error(), "model", codeModelAmbiguous)
+		rt.writeError(w, http.StatusBadRequest, amb.Error(), paramModel, codeModelAmbiguous)
 		return
 	}
 	if errors.Is(err, ErrModelNotFound) {
 		rt.writeError(w, http.StatusNotFound,
-			fmt.Sprintf("the model %q does not exist", requested), "model", codeModelNotFound)
+			fmt.Sprintf("the model %q does not exist", requested), paramModel, codeModelNotFound)
 		return
 	}
 	rt.cfg.Log.Error(err, "Failed to resolve model", "model", requested)

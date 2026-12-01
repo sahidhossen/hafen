@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,11 +24,30 @@ import (
 
 // fakeDirectory serves fixed models and endpoints.
 type fakeDirectory struct {
-	models    []Model
+	models []Model
+
+	mu        sync.Mutex
 	endpoints map[string][]string
 }
 
+func (d *fakeDirectory) setEndpoints(key string, addrs ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.endpoints == nil {
+		d.endpoints = map[string][]string{}
+	}
+	d.endpoints[key] = addrs
+}
+
+func (d *fakeDirectory) removeModel(ns, name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.models = slices.DeleteFunc(d.models, func(m Model) bool { return m.Namespace == ns && m.Name == name })
+}
+
 func (d *fakeDirectory) Resolve(_ context.Context, model string) (Model, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	var matches []Model
 	var candidates []string
 	for _, m := range d.models {
@@ -49,10 +69,14 @@ func (d *fakeDirectory) Resolve(_ context.Context, model string) (Model, error) 
 }
 
 func (d *fakeDirectory) Endpoints(_ context.Context, m types.NamespacedName, version string) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return d.endpoints[m.String()+"/"+version], nil
 }
 
 func (d *fakeDirectory) Models(context.Context) ([]ModelInfo, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return modelInfos(d.models), nil
 }
 
@@ -76,6 +100,10 @@ func (o *recordingObserver) Finished(_ Route, status int, _ time.Duration) {
 	o.finished = append(o.finished, status)
 }
 
+func (o *recordingObserver) Rejected(Route, int)              {}
+func (o *recordingObserver) HoldStarted(types.NamespacedName) {}
+func (o *recordingObserver) HoldEnded(types.NamespacedName)   {}
+
 func (o *recordingObserver) finishedStatuses() []int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -84,6 +112,12 @@ func (o *recordingObserver) finishedStatuses() []int {
 
 func model(ns, name string) Model {
 	return Model{Namespace: ns, Name: name, Created: time.Unix(1700000000, 0)}
+}
+
+func coldModel(name string, timeout time.Duration) Model {
+	m := model("a", name)
+	m.ColdStartTimeout = timeout
+	return m
 }
 
 func hostOf(t *testing.T, rawURL string) string {
@@ -154,7 +188,7 @@ func decodeError(t *testing.T, resp *http.Response) apiError {
 
 func TestRouterErrors(t *testing.T) {
 	dir := &fakeDirectory{
-		models: []Model{model("a", "llama"), model("b", "llama"), model("a", "cold")},
+		models: []Model{model("a", "llama"), model("b", "llama"), coldModel("cold", time.Millisecond)},
 	}
 	srv, _ := newRouter(t, dir, func(c *Config) { c.MaxBodyBytes = 64 })
 

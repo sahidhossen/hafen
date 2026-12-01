@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -36,6 +38,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
@@ -51,11 +54,14 @@ const (
 func main() {
 	var listenAddr, metricsAddr string
 	var maxBodyBytes int64
+	var maxPending int
 	flag.StringVar(&listenAddr, "listen-address", ":8080", "The address the OpenAI-compatible proxy listens on.")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":9090",
 		"The address the metrics endpoint binds to. Set 0 to disable it.")
 	flag.Int64Var(&maxBodyBytes, "max-body-bytes", router.DefaultMaxBodyBytes,
 		"The largest request body the proxy accepts, in bytes.")
+	flag.IntVar(&maxPending, "max-pending-per-model", router.DefaultMaxPendingPerModel,
+		"The most requests held for one model while it scales up from zero. Further requests get 503.")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -63,13 +69,13 @@ func main() {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	log := ctrl.Log.WithName("router")
 
-	if err := run(listenAddr, metricsAddr, maxBodyBytes); err != nil {
+	if err := run(listenAddr, metricsAddr, maxBodyBytes, maxPending); err != nil {
 		log.Error(err, "Router failed")
 		os.Exit(1)
 	}
 }
 
-func run(listenAddr, metricsAddr string, maxBodyBytes int64) error {
+func run(listenAddr, metricsAddr string, maxBodyBytes int64, maxPending int) error {
 	log := ctrl.Log.WithName("router")
 
 	scheme := runtime.NewScheme()
@@ -81,8 +87,9 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64) error {
 		return err
 	}
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme:                  scheme,
-		Metrics:                 metricsserver.Options{BindAddress: metricsAddr},
+		Scheme: scheme,
+		// The router serves its own metrics endpoint below.
+		Metrics:                 metricsserver.Options{BindAddress: "0"},
 		HealthProbeBindAddress:  "0",
 		LeaderElection:          false,
 		GracefulShutdownTimeout: new(shutdownTimeout + 5*time.Second),
@@ -97,14 +104,29 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64) error {
 		return err
 	}
 
+	reg := prometheus.NewRegistry()
+	metrics, err := router.NewMetrics(reg)
+	if err != nil {
+		return err
+	}
+
 	var ready atomic.Bool
 	rt, err := router.New(router.Config{
-		Directory:    &router.CacheDirectory{Reader: mgr.GetCache()},
-		MaxBodyBytes: maxBodyBytes,
-		Ready:        ready.Load,
-		Log:          log,
+		Directory:          &router.CacheDirectory{Reader: mgr.GetCache()},
+		Observer:           metrics,
+		MaxBodyBytes:       maxBodyBytes,
+		MaxPendingPerModel: maxPending,
+		Ready:              ready.Load,
+		Log:                log,
 	})
 	if err != nil {
+		return err
+	}
+	if err := router.WatchModels(ctx, mgr.GetCache(), router.ModelEvents{
+		Changed:        rt.ModelChanged,
+		ModelDeleted:   metrics.ForgetModel,
+		VersionDeleted: metrics.ForgetVersion,
+	}); err != nil {
 		return err
 	}
 
@@ -124,8 +146,18 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64) error {
 		Handler:           rt,
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
-	if err := mgr.Add(&proxyServer{srv: srv, log: log}); err != nil {
+	if err := mgr.Add(&httpServer{name: "proxy", srv: srv, drain: rt.Drain, log: log}); err != nil {
 		return fmt.Errorf("add proxy server: %w", err)
+	}
+	if metricsAddr != "0" {
+		mux := http.NewServeMux()
+		// The controller-runtime registry adds Go runtime, process and client
+		// metrics next to the router's own.
+		mux.Handle("GET /metrics", promhttp.HandlerFor(prometheus.Gatherers{reg, ctrlmetrics.Registry}, promhttp.HandlerOpts{}))
+		msrv := &http.Server{Addr: metricsAddr, Handler: mux, ReadHeaderTimeout: readHeaderTimeout}
+		if err := mgr.Add(&httpServer{name: "metrics", srv: msrv, log: log}); err != nil {
+			return fmt.Errorf("add metrics server: %w", err)
+		}
 	}
 
 	log.Info("Starting router", "listenAddress", listenAddr, "metricsAddress", metricsAddr, "maxBodyBytes", maxBodyBytes)
@@ -135,36 +167,43 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64) error {
 	return nil
 }
 
-// proxyServer runs the proxy as a manager runnable on every replica.
-type proxyServer struct {
-	srv *http.Server
-	log logr.Logger
+// httpServer runs an HTTP server as a manager runnable on every replica.
+type httpServer struct {
+	name string
+	srv  *http.Server
+	// drain, if set, runs before the graceful shutdown, which waits for
+	// every open request and so would wait on held ones.
+	drain func()
+	log   logr.Logger
 }
 
 // Start serves until ctx is done, then stops accepting connections and waits
 // up to shutdownTimeout for in-flight requests.
-func (p *proxyServer) Start(ctx context.Context) error {
+func (p *httpServer) Start(ctx context.Context) error {
 	srv := p.srv
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", srv.Addr)
 	if err != nil {
-		return fmt.Errorf("listen on %s: %w", srv.Addr, err)
+		return fmt.Errorf("listen on %s for %s: %w", srv.Addr, p.name, err)
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 
 	select {
 	case err := <-errc:
-		return fmt.Errorf("serve proxy: %w", err)
+		return fmt.Errorf("serve %s: %w", p.name, err)
 	case <-ctx.Done():
 	}
-	p.log.Info("Shutting down proxy", "timeout", shutdownTimeout)
+	p.log.Info("Shutting down HTTP server", "server", p.name, "timeout", shutdownTimeout)
+	if p.drain != nil {
+		p.drain()
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shut down proxy: %w", err)
+		return fmt.Errorf("shut down %s: %w", p.name, err)
 	}
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("serve proxy: %w", err)
+		return fmt.Errorf("serve %s: %w", p.name, err)
 	}
 	return nil
 }

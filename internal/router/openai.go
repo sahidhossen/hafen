@@ -20,6 +20,10 @@ const (
 	codeBodyTooLarge    = "request_too_large"
 	codeNoReadyEndpoint = "model_unavailable"
 	codeUpstream        = "upstream_error"
+	codeTooManyPending  = "model_overloaded"
+
+	// paramModel is the request field that errors about the model refer to.
+	paramModel = "model"
 )
 
 var (
