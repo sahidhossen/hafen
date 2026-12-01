@@ -271,6 +271,7 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	state := scalerState(prev)
 	now := r.now()
 	policy := scalingPolicy(md)
+	policy.ScaleDownDelay = r.ScaleDownDelay
 	decision := scaler.Decide(policy, signals, state, now)
 	if r.Pending == nil && decision.Replicas == 0 {
 		// Without the router's pending count nothing can bring the model

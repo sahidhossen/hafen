@@ -60,6 +60,9 @@ type ModelDeploymentReconciler struct {
 	// ZeroScaleInterval is how often a ModelDeployment at zero replicas is
 	// revisited. Zero means DefaultZeroScaleInterval.
 	ZeroScaleInterval time.Duration
+	// ScaleDownDelay is how long demand must stay lower before one stable
+	// pod is removed. Zero means scaler.DefaultScaleDownDelay.
+	ScaleDownDelay time.Duration
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
 

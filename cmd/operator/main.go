@@ -19,7 +19,9 @@ package main
 import (
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"os"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -41,6 +43,7 @@ import (
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 	"github.com/sahidhossen/hafen/internal/controller"
+	"github.com/sahidhossen/hafen/internal/scaler"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -68,6 +71,7 @@ func main() {
 	var routerEndpoint string
 	var routerNamespace, routerSelector string
 	var routerMetricsPort int
+	var scaleDownDelay time.Duration
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -100,6 +104,8 @@ func main() {
 			"to be in the operator's pod cache.")
 	flag.IntVar(&routerMetricsPort, "router-metrics-port", controller.DefaultRouterMetricsPort,
 		"The port the router pods serve /metrics on.")
+	flag.DurationVar(&scaleDownDelay, "scale-down-delay", scaler.DefaultScaleDownDelay,
+		"How long demand must stay below the current replica count before one stable pod is removed.")
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
@@ -186,6 +192,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	if scaleDownDelay <= 0 {
+		setupLog.Error(fmt.Errorf("must be positive, got %s", scaleDownDelay), "Invalid scale down delay")
+		os.Exit(1)
+	}
 	routerPods, err := labels.Parse(routerSelector)
 	if err != nil {
 		setupLog.Error(err, "Invalid router selector", "router-selector", routerSelector)
@@ -196,6 +206,7 @@ func main() {
 		Scheme:         mgr.GetScheme(),
 		Recorder:       mgr.GetEventRecorder("modeldeployment-controller"),
 		RouterEndpoint: routerEndpoint,
+		ScaleDownDelay: scaleDownDelay,
 		Pending: &controller.RouterPending{
 			Reader:    mgr.GetClient(),
 			Namespace: routerNamespace,

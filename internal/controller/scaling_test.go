@@ -286,6 +286,32 @@ var _ = Describe("Stable autoscaling", func() {
 		Expect(st.LastScaleTime.Time).To(BeTemporally("==", now))
 	})
 
+	It("uses the configured scale down delay instead of the default", func() {
+		reconciler.ScaleDownDelay = 20 * time.Second
+		create(servingv1alpha1.ScalingSpec{MinReplicas: new(int32(1)), MaxReplicas: new(int32(4)), TargetQueueDepth: new(int32(5))})
+		reconcileOnce()
+		addPod("a", vllmLoad{waiting: 10})
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(2)))
+		addPod("b", vllmLoad{})
+		setLoad("a", vllmLoad{})
+		setDeploymentStatus(2)
+		drainEvents(recorder)
+
+		advance(time.Second)
+		reconcileOnce()
+		advance(19 * time.Second)
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(2)))
+		Expect(scaling().LastDecision.Message).To(ContainSubstring("below 2 replicas for 19s of 20s"))
+
+		advance(time.Second)
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(1)))
+		Expect(scaleEvents()).To(ConsistOf(
+			"Normal ScaledDown queue depth 0 over target 5 needs 0, clamped to [1, 4], below 2 replicas for 20s >= 20s, replicas 2 -> 1"))
+	})
+
 	It("scales to zero after the idle time, stays at zero, and scales from zero on router pending", func() {
 		create(servingv1alpha1.ScalingSpec{
 			MinReplicas: new(int32(0)), MaxReplicas: new(int32(2)),
