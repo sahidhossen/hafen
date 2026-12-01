@@ -61,7 +61,7 @@ func runAgainst(t *testing.T, c *Client, concurrency, requests int) Report {
 	t.Helper()
 	r, err := Run(context.Background(), Options{
 		Sender:   c,
-		Profile:  ClosedLoop{Concurrency: concurrency},
+		Profile:  Constant{Concurrency: concurrency},
 		Requests: requests,
 	})
 	if err != nil {
@@ -310,5 +310,51 @@ func TestConnectionError(t *testing.T) {
 	s := newTestClient(t, url, nil).Send(context.Background())
 	if kind := errorKind(s.Err); kind != KindConnection {
 		t.Errorf("error kind = %q (%v), want %q", kind, s.Err, KindConnection)
+	}
+}
+
+func TestMockProfiles(t *testing.T) {
+	tests := []struct {
+		name     string
+		profile  Profile
+		duration time.Duration
+		// minSendWindow is a lower bound on when the last request started.
+		minSendWindow time.Duration
+	}{
+		{name: ProfileConstant, profile: Constant{Concurrency: 3}, duration: 200 * time.Millisecond},
+		{name: ProfileRamp, profile: Ramp{Start: 1, End: 4, Duration: 100 * time.Millisecond}, duration: 250 * time.Millisecond},
+		{
+			// The second burst cannot start before 200ms, so a request
+			// started after that proves the profile came back from idle.
+			name:          ProfileBurst,
+			profile:       Burst{High: 4, HighFor: 100 * time.Millisecond, Low: 0, LowFor: 100 * time.Millisecond},
+			duration:      350 * time.Millisecond,
+			minSendWindow: 200 * time.Millisecond,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url := startMock(t, func(c *server.Config) { c.TokensPerSecond = 200 })
+			r, err := Run(context.Background(), Options{
+				Sender:   newTestClient(t, url, nil),
+				Profile:  tt.profile,
+				Duration: tt.duration,
+			})
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if r.Profile != tt.name {
+				t.Errorf("profile = %q, want %q", r.Profile, tt.name)
+			}
+			if r.Requests == 0 || r.Failed != 0 {
+				t.Errorf("requests = %d, failed = %d; want some requests and no failures", r.Requests, r.Failed)
+			}
+			if r.OutputTokens != r.OK*mockOutputTokens {
+				t.Errorf("output tokens = %d, want %d", r.OutputTokens, r.OK*mockOutputTokens)
+			}
+			if r.SendDurationSeconds < tt.minSendWindow.Seconds() {
+				t.Errorf("last request started at %vs, want at least %v", r.SendDurationSeconds, tt.minSendWindow)
+			}
+		})
 	}
 }

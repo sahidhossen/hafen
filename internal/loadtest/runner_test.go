@@ -41,16 +41,17 @@ func (f *fakeSender) Send(ctx context.Context) Sample {
 }
 
 func TestRunValidation(t *testing.T) {
+	one := Constant{Concurrency: 1}
 	tests := []struct {
 		name    string
 		opts    Options
 		wantErr string
 	}{
-		{name: "no limits", opts: Options{Sender: &fakeSender{}, Profile: ClosedLoop{}}, wantErr: "at least one"},
-		{name: "no sender", opts: Options{Profile: ClosedLoop{}, Requests: 1}, wantErr: "sender"},
+		{name: "no limits", opts: Options{Sender: &fakeSender{}, Profile: Constant{Concurrency: 1}}, wantErr: "at least one"},
+		{name: "no sender", opts: Options{Profile: Constant{Concurrency: 1}, Requests: 1}, wantErr: "sender"},
 		{name: "no profile", opts: Options{Sender: &fakeSender{}, Requests: 1}, wantErr: "profile"},
-		{name: "negative requests", opts: Options{Sender: &fakeSender{}, Profile: ClosedLoop{}, Requests: -1}, wantErr: "requests -1"},
-		{name: "negative duration", opts: Options{Sender: &fakeSender{}, Profile: ClosedLoop{}, Duration: -time.Second}, wantErr: "duration -1s"},
+		{name: "negative requests", opts: Options{Sender: &fakeSender{}, Profile: one, Requests: -1}, wantErr: "requests -1"},
+		{name: "negative duration", opts: Options{Sender: &fakeSender{}, Profile: one, Duration: -time.Second}, wantErr: "duration -1s"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,7 +79,7 @@ func TestRunRequestBudget(t *testing.T) {
 			f := &fakeSender{delay: time.Millisecond}
 			r, err := Run(context.Background(), Options{
 				Sender:   f,
-				Profile:  ClosedLoop{Concurrency: tt.concurrency},
+				Profile:  Constant{Concurrency: tt.concurrency},
 				Requests: tt.requests,
 			})
 			if err != nil {
@@ -104,7 +105,7 @@ func TestRunDuration(t *testing.T) {
 	const d = 50 * time.Millisecond
 	r, err := Run(context.Background(), Options{
 		Sender:   &fakeSender{delay: 5 * time.Millisecond},
-		Profile:  ClosedLoop{Concurrency: 2},
+		Profile:  Constant{Concurrency: 2},
 		Duration: d,
 	})
 	if err != nil {
@@ -127,7 +128,7 @@ func TestRunDuration(t *testing.T) {
 func TestRunStopsAtFirstLimit(t *testing.T) {
 	r, err := Run(context.Background(), Options{
 		Sender:   &fakeSender{},
-		Profile:  ClosedLoop{Concurrency: 4},
+		Profile:  Constant{Concurrency: 4},
 		Requests: 10,
 		Duration: time.Hour,
 	})
@@ -148,7 +149,7 @@ func TestRunCancelWaitsForInFlight(t *testing.T) {
 		cancel()
 	}()
 
-	r, err := Run(ctx, Options{Sender: f, Profile: ClosedLoop{Concurrency: 3}, Duration: time.Hour})
+	r, err := Run(ctx, Options{Sender: f, Profile: Constant{Concurrency: 3}, Duration: time.Hour})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

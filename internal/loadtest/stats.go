@@ -19,6 +19,8 @@ type Distribution struct {
 // Report is the result of a load test run. Its JSON form is stable: fields
 // may be added but are never renamed or removed.
 type Report struct {
+	// Profile names the traffic profile, such as "constant" or "burst".
+	Profile string `json:"profile"`
 	// Requests counts every request sent, successful or not.
 	Requests int `json:"requests"`
 	OK       int `json:"ok"`
