@@ -32,23 +32,26 @@ import (
 	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
 )
 
-func (r *ModelDeploymentReconciler) reconcileStable(ctx context.Context, md *servingv1alpha1.ModelDeployment) error {
+func (r *ModelDeploymentReconciler) reconcileStable(ctx context.Context, md *servingv1alpha1.ModelDeployment, obs *observed) error {
 	profile, err := hafenruntime.ForStable(md)
 	if err != nil {
 		return fmt.Errorf("build stable runtime profile for %s/%s: %w", md.Namespace, md.Name, err)
 	}
-	if err := r.reconcileDeployment(ctx, md, versionStable, profile); err != nil {
+	dep, err := r.reconcileDeployment(ctx, md, md.Spec.Model, versionStable, profile)
+	if err != nil {
 		return err
 	}
+	obs.stable = dep
 	return r.reconcileService(ctx, md, versionStable)
 }
 
 func (r *ModelDeploymentReconciler) reconcileDeployment(
-	ctx context.Context, md *servingv1alpha1.ModelDeployment, version string, p hafenruntime.Profile,
-) error {
-	tpl, err := podTemplate(md, version, p)
+	ctx context.Context, md *servingv1alpha1.ModelDeployment, model servingv1alpha1.ModelSource,
+	version string, p hafenruntime.Profile,
+) (*appsv1.Deployment, error) {
+	tpl, err := podTemplate(md, model, version, p)
 	if err != nil {
-		return fmt.Errorf("build %s pod template for %s/%s: %w", version, md.Namespace, md.Name, err)
+		return nil, fmt.Errorf("build %s pod template for %s/%s: %w", version, md.Namespace, md.Name, err)
 	}
 
 	dep := &appsv1.Deployment{Name: versionName(md, version), Namespace: md.Namespace}
@@ -76,14 +79,14 @@ func (r *ModelDeploymentReconciler) reconcileDeployment(
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("reconcile deployment %s/%s: %w", md.Namespace, dep.Name, err)
+		return nil, fmt.Errorf("reconcile deployment %s/%s: %w", md.Namespace, dep.Name, err)
 	}
 	if result != controllerutil.OperationResultNone {
 		logf.FromContext(ctx).Info("Reconciled model Deployment", "deployment", dep.Name, "operation", result,
 			"version", version, "image", p.Image, "replicas", *dep.Spec.Replicas,
 			"templateHash", tpl.Annotations[annotationTemplateHash])
 	}
-	return nil
+	return dep, nil
 }
 
 func (r *ModelDeploymentReconciler) reconcileService(ctx context.Context, md *servingv1alpha1.ModelDeployment, version string) error {

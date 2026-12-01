@@ -22,6 +22,7 @@ import (
 	"maps"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -71,13 +72,14 @@ func cacheSettings(md *servingv1alpha1.ModelDeployment) (resource.Quantity, *str
 	return size, class, mode
 }
 
-func (r *ModelDeploymentReconciler) reconcileWeightCache(ctx context.Context, md *servingv1alpha1.ModelDeployment) error {
+func (r *ModelDeploymentReconciler) reconcileWeightCache(ctx context.Context, md *servingv1alpha1.ModelDeployment, obs *observed) error {
 	log := logf.FromContext(ctx)
 	size, class, mode := cacheSettings(md)
 
 	pvc := &corev1.PersistentVolumeClaim{
 		Name: weightCacheName(md.Name), Namespace: md.Namespace,
 	}
+	var growFrom resource.Quantity
 	result, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, func() error {
 		if pvc.Labels == nil {
 			pvc.Labels = map[string]string{}
@@ -104,16 +106,46 @@ func (r *ModelDeploymentReconciler) reconcileWeightCache(ctx context.Context, md
 					"pvc", pvc.Name, "phase", pvc.Status.Phase, "current", current.String(), "wanted", size.String())
 				return nil
 			}
+			growFrom = current
 			pvc.Spec.Resources.Requests[corev1.ResourceStorage] = size
 		}
 		return nil
 	})
 	if err != nil {
+		// RBAC allows PVC updates, so a forbidden resize comes from the
+		// admission check that the storage class allows expansion. Retrying
+		// cannot fix it, and the rest of the workload can still be served.
+		if !growFrom.IsZero() && apierrors.IsForbidden(err) {
+			obs.cacheResizeFailure = fmt.Sprintf("resize pvc %s from %s to %s rejected: %v",
+				pvc.Name, growFrom.String(), size.String(), err)
+			log.Info("Weight cache resize rejected", "pvc", pvc.Name,
+				"current", growFrom.String(), "wanted", size.String(), "error", err.Error())
+			return nil
+		}
 		return fmt.Errorf("reconcile weight cache pvc %s/%s: %w", md.Namespace, pvc.Name, err)
 	}
+	obs.cacheResizeFailure = resizeFailure(pvc)
 	if result != controllerutil.OperationResultNone {
 		log.Info("Reconciled weight cache PVC", "pvc", pvc.Name, "operation", result,
 			"size", size.String(), "accessMode", mode)
 	}
 	return nil
+}
+
+// resizeFailure explains why a claim's resize is stuck, or returns "" when it
+// is not.
+func resizeFailure(pvc *corev1.PersistentVolumeClaim) string {
+	for _, c := range pvc.Status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		if c.Type == corev1.PersistentVolumeClaimControllerResizeError || c.Type == corev1.PersistentVolumeClaimNodeResizeError {
+			return fmt.Sprintf("resize pvc %s failed: %s: %s", pvc.Name, c.Type, c.Message)
+		}
+	}
+	switch s := pvc.Status.AllocatedResourceStatuses[corev1.ResourceStorage]; s {
+	case corev1.PersistentVolumeClaimControllerResizeInfeasible, corev1.PersistentVolumeClaimNodeResizeInfeasible:
+		return fmt.Sprintf("resize pvc %s failed: %s", pvc.Name, s)
+	}
+	return ""
 }

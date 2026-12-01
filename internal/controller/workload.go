@@ -38,6 +38,13 @@ const (
 
 	// annotationTemplateHash records the inputs a pod template was built from.
 	annotationTemplateHash = "hafen.dev/template-hash"
+	// annotationModelSource and annotationModelRevision record the model a
+	// pod template serves, so the status can report what is deployed rather
+	// than what the spec asks for.
+	annotationModelSource   = "hafen.dev/model-source"
+	annotationModelRevision = "hafen.dev/model-revision"
+
+	defaultRevision = "main"
 
 	versionStable = "stable"
 
@@ -92,12 +99,16 @@ func desiredReplicas(md *servingv1alpha1.ModelDeployment, _ *int32) int32 {
 // startupFailureThreshold lets a pod take up to coldStartTimeout to load the
 // model before the kubelet restarts it.
 func startupFailureThreshold(md *servingv1alpha1.ModelDeployment) int32 {
-	timeout := defaultColdStartTimeout
-	if s := md.Spec.Scaling; s != nil && s.ColdStartTimeout != nil {
-		timeout = s.ColdStartTimeout.Duration
-	}
+	timeout := coldStartTimeout(md)
 	period := time.Duration(probePeriodSeconds) * time.Second
 	return max(int32((timeout+period-1)/period), 1)
+}
+
+func coldStartTimeout(md *servingv1alpha1.ModelDeployment) time.Duration {
+	if s := md.Spec.Scaling; s != nil && s.ColdStartTimeout != nil {
+		return s.ColdStartTimeout.Duration
+	}
+	return defaultColdStartTimeout
 }
 
 func containerResources(md *servingv1alpha1.ModelDeployment) corev1.ResourceRequirements {
@@ -122,7 +133,9 @@ func containerResources(md *servingv1alpha1.ModelDeployment) corev1.ResourceRequ
 // podTemplate builds the pod template of one model version. The returned
 // template carries a hash of its own spec, so callers can tell whether a live
 // template is out of date without comparing server-defaulted fields.
-func podTemplate(md *servingv1alpha1.ModelDeployment, version string, p hafenruntime.Profile) (corev1.PodTemplateSpec, error) {
+func podTemplate(
+	md *servingv1alpha1.ModelDeployment, model servingv1alpha1.ModelSource, version string, p hafenruntime.Profile,
+) (corev1.PodTemplateSpec, error) {
 	env := make([]corev1.EnvVar, 0, len(p.Env))
 	for _, e := range p.Env {
 		env = append(env, corev1.EnvVar{Name: e.Name, Value: e.Value})
@@ -202,13 +215,18 @@ func podTemplate(md *servingv1alpha1.ModelDeployment, version string, p hafenrun
 	}
 
 	labels := versionLabels(md, version)
-	hash, err := templateHash(labels, spec)
+	annotations := map[string]string{
+		annotationModelSource:   model.Source,
+		annotationModelRevision: modelRevision(model),
+	}
+	hash, err := templateHash(labels, annotations, spec)
 	if err != nil {
 		return corev1.PodTemplateSpec{}, err
 	}
+	annotations[annotationTemplateHash] = hash
 	return corev1.PodTemplateSpec{
 		Labels:      labels,
-		Annotations: map[string]string{annotationTemplateHash: hash},
+		Annotations: annotations,
 		Spec:        spec,
 	}, nil
 }
@@ -241,14 +259,22 @@ func deploymentStrategy(md *servingv1alpha1.ModelDeployment) appsv1.DeploymentSt
 	}
 }
 
-func templateHash(labels map[string]string, spec corev1.PodSpec) (string, error) {
+func templateHash(labels, annotations map[string]string, spec corev1.PodSpec) (string, error) {
 	b, err := json.Marshal(struct {
-		Labels map[string]string `json:"labels"`
-		Spec   corev1.PodSpec    `json:"spec"`
-	}{labels, spec})
+		Labels      map[string]string `json:"labels"`
+		Annotations map[string]string `json:"annotations"`
+		Spec        corev1.PodSpec    `json:"spec"`
+	}{labels, annotations, spec})
 	if err != nil {
 		return "", fmt.Errorf("hash pod template: %w", err)
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8]), nil
+}
+
+func modelRevision(m servingv1alpha1.ModelSource) string {
+	if m.Revision == "" {
+		return defaultRevision
+	}
+	return m.Revision
 }

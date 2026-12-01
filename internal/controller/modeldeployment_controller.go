@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 )
@@ -39,6 +40,9 @@ const conflictRequeueDelay = time.Second
 type ModelDeploymentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// RouterEndpoint is the shared router URL reported as every
+	// ModelDeployment's endpoint.
+	RouterEndpoint string
 }
 
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments,verbs=get;list;watch;create;update;patch;delete
@@ -61,20 +65,42 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
-	for _, step := range []func(context.Context, *servingv1alpha1.ModelDeployment) error{
+	obs := &observed{}
+	stepErr := r.reconcileWorkload(ctx, md, obs)
+	// A conflict only means our cached copy is stale; retry with a fresh
+	// read instead of logging an error and backing off.
+	if apierrors.IsConflict(stepErr) {
+		return ctrl.Result{RequeueAfter: conflictRequeueDelay}, nil
+	}
+
+	requeue, statusErr := r.updateStatus(ctx, md, obs, stepErr)
+	if stepErr != nil {
+		if statusErr != nil {
+			logf.FromContext(ctx).Error(statusErr, "Failed to record reconcile error in status")
+		}
+		return ctrl.Result{}, stepErr
+	}
+	if statusErr != nil {
+		if apierrors.IsConflict(statusErr) {
+			return ctrl.Result{RequeueAfter: conflictRequeueDelay}, nil
+		}
+		return ctrl.Result{}, statusErr
+	}
+	return ctrl.Result{RequeueAfter: requeue}, nil
+}
+
+func (r *ModelDeploymentReconciler) reconcileWorkload(
+	ctx context.Context, md *servingv1alpha1.ModelDeployment, obs *observed,
+) error {
+	for _, step := range []func(context.Context, *servingv1alpha1.ModelDeployment, *observed) error{
 		r.reconcileWeightCache,
 		r.reconcileStable,
 	} {
-		if err := step(ctx, md); err != nil {
-			// A conflict only means our cached copy is stale; retry with a
-			// fresh read instead of logging an error and backing off.
-			if apierrors.IsConflict(err) {
-				return ctrl.Result{RequeueAfter: conflictRequeueDelay}, nil
-			}
-			return ctrl.Result{}, err
+		if err := step(ctx, md, obs); err != nil {
+			return err
 		}
 	}
-	return ctrl.Result{}, nil
+	return nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
