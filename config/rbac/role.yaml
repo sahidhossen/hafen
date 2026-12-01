@@ -37,24 +37,13 @@ rules:
   resources:
   - modeldeployments
   verbs:
-  - create
-  - delete
   - get
   - list
-  - patch
-  - update
   - watch
 - apiGroups:
   - serving.hafen.dev
   resources:
   - modeldeployments/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - serving.hafen.dev
-  resources:
   - modeldeployments/status
   verbs:
-  - get
-  - patch
   - update

@@ -48,8 +48,11 @@ type ModelDeploymentReconciler struct {
 	RouterEndpoint string
 }
 
-// +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/status,verbs=get;update;patch
+// The reconciler never writes a ModelDeployment's spec or metadata, only its
+// status. The finalizers update lets it set blockOwnerDeletion on owner
+// references when the OwnerReferencesPermissionEnforcement admission plugin is on.
+// +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments,verbs=get;list;watch
+// +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/status,verbs=update
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
