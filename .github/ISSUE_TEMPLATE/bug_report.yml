@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in Hafen does not work as expected
+labels: ["type/bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you see? Include error messages, events or logs.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Steps and the ModelDeployment YAML, with secrets removed.
+    validations:
+      required: true
+  - type: input
+    id: hafen-version
+    attributes:
+      label: Hafen version or commit
+    validations:
+      required: true
+  - type: input
+    id: k8s-version
+    attributes:
+      label: Kubernetes version and distribution
+      placeholder: v1.34 on kind
+  - type: input
+    id: runtime
+    attributes:
+      label: Runtime and model
+      placeholder: vllm, Qwen/Qwen3-0.6B, 1 GPU
