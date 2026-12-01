@@ -23,6 +23,12 @@ const (
 	EnvMaxConcurrency    = "MOCK_MAX_CONCURRENCY"
 	EnvKVCachePerRequest = "MOCK_KV_CACHE_PER_REQUEST"
 	EnvStartupDelay      = "MOCK_STARTUP_DELAY"
+	// EnvFaultRevision limits MOCK_ERROR_RATE and MOCK_TTFT to one model
+	// revision. Stable and canary share one engine image and differ only in
+	// MODEL_REVISION, so this is how a test makes just the canary unhealthy.
+	EnvFaultRevision = "MOCK_FAULT_REVISION"
+	// EnvModelRevision is the model revision Hafen gives every custom runtime.
+	EnvModelRevision = "MODEL_REVISION"
 )
 
 // Defaults used when an environment variable is unset or empty.
@@ -95,6 +101,9 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
+	}
+	if rev := strings.TrimSpace(getenv(EnvFaultRevision)); rev != "" && strings.TrimSpace(getenv(EnvModelRevision)) != rev {
+		cfg.ErrorRate, cfg.TTFT = 0, 0
 	}
 	return cfg, nil
 }

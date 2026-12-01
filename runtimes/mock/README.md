@@ -62,6 +62,7 @@ startup with an error naming the variable.
 | `MOCK_MAX_CONCURRENCY` | `0` | Maximum requests generating at once. Extra requests wait in a first-in, first-out queue until a slot frees or the client disconnects. `0` means unlimited. |
 | `MOCK_KV_CACHE_PER_REQUEST` | `0.1` | KV cache fraction each running request uses, from `0` to `1`. Reported usage is capped at 1. The default means ten running requests fill the cache, so cache pressure shows up at small test loads. |
 | `MOCK_STARTUP_DELAY` | `0s` | How long `/health` returns 503 after start, like a model loading. |
+| `MOCK_FAULT_REVISION` | unset | When set, `MOCK_ERROR_RATE` and `MOCK_TTFT` apply only if `MODEL_REVISION` equals it. A stable version and its canary share one engine image and differ only in revision, so this makes just the canary unhealthy. |
 
 ## Metrics
 

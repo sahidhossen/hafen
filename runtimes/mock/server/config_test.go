@@ -148,6 +148,33 @@ func TestConfigFromEnv(t *testing.T) {
 			wantErr: []string{"MOCK_STARTUP_DELAY=\"soon\""},
 		},
 		{
+			name: "faults apply to the fault revision",
+			env: map[string]string{
+				EnvFaultRevision: "v2-bad", EnvModelRevision: "v2-bad",
+				EnvErrorRate: "0.5", EnvTTFT: "1s",
+			},
+			want: Config{
+				Port: 8000, ModelName: "mock-model", OutputTokens: 16, KVCachePerRequest: 0.1,
+				ErrorRate: 0.5, TTFT: time.Second,
+			},
+		},
+		{
+			name: "faults are dropped for any other revision",
+			env: map[string]string{
+				EnvFaultRevision: "v2-bad", EnvModelRevision: "main",
+				EnvErrorRate: "0.5", EnvTTFT: "1s", EnvTokensPerSecond: "20",
+			},
+			want: Config{
+				Port: 8000, ModelName: "mock-model", OutputTokens: 16, KVCachePerRequest: 0.1,
+				TokensPerSecond: 20,
+			},
+		},
+		{
+			name:    "fault settings are validated for every revision",
+			env:     map[string]string{EnvFaultRevision: "v2-bad", EnvModelRevision: "main", EnvErrorRate: "2"},
+			wantErr: []string{"error rate"},
+		},
+		{
 			name:    "every parse error is reported",
 			env:     map[string]string{EnvPort: "x", EnvOutputTokens: "y"},
 			wantErr: []string{"MOCK_PORT", "MOCK_OUTPUT_TOKENS"},
