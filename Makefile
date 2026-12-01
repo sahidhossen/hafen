@@ -167,11 +167,15 @@ uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified 
 	@out="$$( "$(KUSTOMIZE)" build config/crd 2>/dev/null || true )"; \
 	if [ -n "$$out" ]; then echo "$$out" | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -; else echo "No CRDs to delete; skipping."; fi
 
+# DEPLOY_CONFIG is the kustomize directory make deploy applies, relative to
+# the repository root. make e2e sets it to the e2e overlay.
+DEPLOY_CONFIG ?= config/default
+
 .PHONY: deploy
 deploy: manifests kustomize ## Deploy controller to the K8s cluster in ~/.kube/config. IMG must be pullable by the cluster; for kind use make dev.
 	@# An overlay in bin/ sets the image, so deploying leaves config/ unchanged.
 	mkdir -p bin/deploy
-	printf 'resources:\n- ../../config/default\n' > bin/deploy/kustomization.yaml
+	printf 'resources:\n- ../../$(DEPLOY_CONFIG)\n' > bin/deploy/kustomization.yaml
 	cd bin/deploy && "$(KUSTOMIZE)" edit set image controller=$(IMG) router=$(ROUTER_IMG)
 	"$(KUSTOMIZE)" build bin/deploy | "$(KUBECTL)" apply -f -
 
@@ -246,7 +250,7 @@ e2e: kind chainsaw kustomize ## Run the e2e tests on a fresh kind cluster, then 
 	trap 'exit 130' INT TERM; \
 	"$(KIND)" delete cluster --name "$(E2E_CLUSTER)" --kubeconfig "$(E2E_KUBECONFIG)"; \
 	KUBECONFIG="$(E2E_KUBECONFIG)" $(MAKE) --no-print-directory kind-up kind-load deploy e2e-run \
-		KIND_CLUSTER="$(E2E_CLUSTER)" IMG="$(KIND_IMG)"
+		KIND_CLUSTER="$(E2E_CLUSTER)" IMG="$(KIND_IMG)" DEPLOY_CONFIG=test/e2e/config
 
 # E2E_CURL_IMAGE sends requests from inside the cluster in the e2e tests.
 E2E_CURL_IMAGE ?= curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
