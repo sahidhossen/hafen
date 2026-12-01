@@ -99,7 +99,7 @@ sequenceDiagram
 Setting `rollout.canary` starts a rollout. The new version gets a small share of traffic (`rollout.canary.weight`), and the operator checks its health every `rollout.analysis.interval`:
 
 - p95 time to first token against `maxP95TTFT`
-- error rate against `maxErrorRate`
+- error rate against `maxErrorRatePercent`
 - canary pods ready and not crash looping
 
 ```mermaid
@@ -113,7 +113,11 @@ flowchart LR
 
 The canary runs one pod next to the stable version, with its own Deployment, Service and `hafen.dev/version: canary` label, so the autoscaler only ever measures and scales stable pods. When the stable version scales to zero, the canary scales to zero with it, so an idle model does not keep a GPU busy. The router holds requests for both versions while the stable version wakes up, and the canary gets its traffic share back once its pod is ready again.
 
-A single breach rolls the canary back, and the status shows `RolledBack` with the metric that failed. A rollback is never retried automatically; changing the canary spec starts a new rollout. On promotion the canary becomes the stable version at 100% of traffic and the old pods scale down.
+The operator measures the canary from the router, not from the canary pods. Every router pod reports per-version request, error and time to first token series, and each check takes the growth of the canary series since the previous check, pod by pod, so a router that restarts and resets its counters cannot hide or invent traffic. Too few requests are carried over to the next check rather than judged, so low traffic delays a promotion but never causes one. The analysis state lives in `status.analysis`, so an operator restart only costs one interval.
+
+A single breach rolls the canary back: its weight goes to 0 at once, its pods are removed, the phase turns `RolledBack`, the `CanaryHealthy` condition names the metric that failed, and a `RolledBack` warning event carries the numbers. A rollback is never retried automatically; changing the canary spec starts a new rollout.
+
+On promotion the stable Deployment switches to the canary's model, traffic goes to 100% stable and the canary is removed. The operator never writes the spec, so GitOps tools stay in charge of it ([ADR 0013](adr/0013-status-only-promotion.md)). `status.lastRollout` records the promoted model and the `spec.model` it replaced, and the promoted model keeps serving for as long as `spec.model` is unchanged, whether `rollout.canary` stays, changes weight or is removed. Updating `spec.model` to the promoted version leaves the pods untouched; setting it to any other model rolls that model out. A decision is keyed on the canary's model only, so changing the weight never restarts or undoes it.
 
 ## Runtimes
 
