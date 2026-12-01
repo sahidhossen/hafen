@@ -13,6 +13,24 @@ curl localhost:8000/v1/chat/completions \
   -d '{"model":"mock-model","messages":[{"role":"user","content":"hi"}]}'
 ```
 
+## Run under Hafen
+
+The mock meets Hafen's runtime contract, so it runs as a `custom` runtime.
+Hafen sets `SERVED_MODEL_NAME` to the ModelDeployment name, and the mock
+serves under that name, which is what clients and the router put in the
+`model` field.
+
+`make dev` is the entry point for a local kind cluster: it builds the operator
+and mock images, loads them into the cluster and deploys the operator. Plain
+`make deploy` needs an `IMG` the cluster can pull, such as a pushed image.
+Then apply the sample, which is left out of `config/samples/kustomization.yaml`
+because it uses the locally built `hafen-mock:dev` image:
+
+```sh
+make dev
+kubectl apply -f config/samples/serving_v1alpha1_modeldeployment_mock.yaml
+```
+
 ## Endpoints
 
 | Endpoint | Description |
@@ -35,7 +53,8 @@ startup with an error naming the variable.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `MOCK_PORT` | `8000` | Port to listen on. |
-| `MOCK_MODEL_NAME` | `mock-model` | Model id reported by `/v1/models`, required in requests and used as the `model_name` metric label. Requests for any other model get a 404. |
+| `MOCK_MODEL_NAME` | `SERVED_MODEL_NAME`, else `mock-model` | Model id reported by `/v1/models`, required in requests and used as the `model_name` metric label. Requests for any other model get a 404. |
+| `SERVED_MODEL_NAME` | unset | Set by Hafen on every `custom` runtime to the ModelDeployment name. Used as the model id when `MOCK_MODEL_NAME` is unset. |
 | `MOCK_OUTPUT_TOKENS` | `16` | Tokens generated per response, unless `max_tokens` is lower. |
 | `MOCK_TOKENS_PER_SECOND` | `0` | Pace of token generation, for streaming and non-streaming responses. `0` means no delay. |
 | `MOCK_TTFT` | `0s` | Time to first token, as a Go duration such as `200ms`. When set, it replaces the per-token delay for the first token. |

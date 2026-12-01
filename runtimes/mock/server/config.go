@@ -11,8 +11,11 @@ import (
 
 // Environment variables read by ConfigFromEnv.
 const (
-	EnvPort              = "MOCK_PORT"
-	EnvModelName         = "MOCK_MODEL_NAME"
+	EnvPort      = "MOCK_PORT"
+	EnvModelName = "MOCK_MODEL_NAME"
+	// EnvServedModelName is the name Hafen gives every custom runtime. It is
+	// used when MOCK_MODEL_NAME is unset, so the mock runs under Hafen as is.
+	EnvServedModelName   = "SERVED_MODEL_NAME"
 	EnvOutputTokens      = "MOCK_OUTPUT_TOKENS"
 	EnvTokensPerSecond   = "MOCK_TOKENS_PER_SECOND"
 	EnvTTFT              = "MOCK_TTFT"
@@ -73,8 +76,11 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	p := envParser{getenv: getenv}
 
 	p.int(EnvPort, &cfg.Port)
-	if v := strings.TrimSpace(getenv(EnvModelName)); v != "" {
-		cfg.ModelName = v
+	for _, key := range []string{EnvModelName, EnvServedModelName} {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			cfg.ModelName = v
+			break
+		}
 	}
 	p.int(EnvOutputTokens, &cfg.OutputTokens)
 	p.float(EnvTokensPerSecond, &cfg.TokensPerSecond)

@@ -1,6 +1,6 @@
 # 0008. Runtime contract for vLLM and custom servers
 
-- Status: Accepted
+- Status: Accepted. Extended by [0012](0012-served-model-name-for-custom-runtimes.md)
 - Date: 2026-12-01
 
 ## Context

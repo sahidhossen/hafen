@@ -64,6 +64,8 @@ spec:
           - --leader-elect
           - --health-probe-bind-address=:8081
         image: controller:latest
+        # IfNotPresent lets the pod use images loaded with "kind load".
+        imagePullPolicy: IfNotPresent
         name: manager
         ports:
         - containerPort: 8081

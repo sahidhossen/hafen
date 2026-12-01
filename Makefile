@@ -151,13 +151,52 @@ uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified 
 	if [ -n "$$out" ]; then echo "$$out" | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -; else echo "No CRDs to delete; skipping."; fi
 
 .PHONY: deploy
-deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in ~/.kube/config.
-	cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
-	"$(KUSTOMIZE)" build config/default | "$(KUBECTL)" apply -f -
+deploy: manifests kustomize ## Deploy controller to the K8s cluster in ~/.kube/config. IMG must be pullable by the cluster; for kind use make dev.
+	@# An overlay in bin/ sets the image, so deploying leaves config/ unchanged.
+	mkdir -p bin/deploy
+	printf 'resources:\n- ../../config/default\n' > bin/deploy/kustomization.yaml
+	cd bin/deploy && "$(KUSTOMIZE)" edit set image controller=$(IMG)
+	"$(KUSTOMIZE)" build bin/deploy | "$(KUBECTL)" apply -f -
 
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	"$(KUSTOMIZE)" build config/default | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
+
+##@ Local cluster
+
+KIND ?= kind
+KIND_CLUSTER ?= hafen
+# KIND_NODE_IMAGE pins the Kubernetes version of the local cluster. The digest
+# matches the image published with kind v0.33.0.
+KIND_NODE_IMAGE ?= kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+.PHONY: kind-up
+kind-up: ## Create the kind cluster if it does not exist.
+	@if "$(KIND)" get clusters | grep -qx "$(KIND_CLUSTER)"; then \
+		echo "kind cluster $(KIND_CLUSTER) already exists"; \
+		"$(KIND)" export kubeconfig --name "$(KIND_CLUSTER)"; \
+	else \
+		"$(KIND)" create cluster --name "$(KIND_CLUSTER)" --image "$(KIND_NODE_IMAGE)" --wait 120s; \
+	fi
+
+.PHONY: kind-down
+kind-down: ## Delete the kind cluster.
+	"$(KIND)" delete cluster --name "$(KIND_CLUSTER)"
+
+# KIND_IMG is the operator image tag the kind targets build and load. It
+# replaces IMG there, since a kind node would try to pull the default
+# controller:latest from a registry.
+KIND_IMG ?= hafen-operator:dev
+kind-load dev: IMG = $(KIND_IMG)
+
+.PHONY: kind-load
+kind-load: docker-build docker-build-mock ## Build the operator and mock images and load them into the kind cluster.
+	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(IMG)" "$(MOCK_IMG)"
+
+.PHONY: dev
+dev: kind-up kind-load deploy ## Entry point for kind: create the cluster, build and load images, deploy the operator.
+	"$(KUBECTL)" -n hafen-system rollout restart deployment/hafen-controller-manager
+	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-controller-manager --timeout 120s
 
 ##@ Dependencies
 

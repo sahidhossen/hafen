@@ -30,6 +30,7 @@ var (
 		{Name: "MODEL_PATH", Value: "/models/hf/Qwen/Qwen3-0.6B/main"},
 		{Name: "MODEL_ID", Value: "Qwen/Qwen3-0.6B"},
 		{Name: "MODEL_REVISION", Value: "main"},
+		{Name: "SERVED_MODEL_NAME", Value: "embed"},
 	}
 )
 
@@ -292,11 +293,13 @@ func TestCustomStableAndCanaryLoadDifferentModels(t *testing.T) {
 		{Name: "MODEL_PATH", Value: "/models/hf/org/model/v1"},
 		{Name: "MODEL_ID", Value: "org/model"},
 		{Name: "MODEL_REVISION", Value: "v1"},
+		{Name: "SERVED_MODEL_NAME", Value: "embed"},
 	}
 	wantCanary := []EnvVar{
 		{Name: "MODEL_PATH", Value: "/models/hf/org/model/v2"},
 		{Name: "MODEL_ID", Value: "org/model"},
 		{Name: "MODEL_REVISION", Value: "v2"},
+		{Name: "SERVED_MODEL_NAME", Value: "embed"},
 	}
 	if !reflect.DeepEqual(stable.Env, wantStable) {
 		t.Errorf("stable env = %v, want %v", stable.Env, wantStable)

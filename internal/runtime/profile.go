@@ -47,6 +47,10 @@ const (
 	EnvModelID = "MODEL_ID"
 	// EnvModelRevision is the model revision.
 	EnvModelRevision = "MODEL_REVISION"
+	// EnvServedModelName is the model id a custom runtime must accept in the
+	// request's model field and report from /v1/models. It is the
+	// ModelDeployment name, which the router routes on.
+	EnvServedModelName = "SERVED_MODEL_NAME"
 	// MetricsPath is the Prometheus endpoint every runtime serves.
 	MetricsPath = "/metrics"
 
@@ -130,7 +134,7 @@ func New(in Input) (Profile, error) {
 	case servingv1alpha1.RuntimeVLLM:
 		return vllm(in, engine, port)
 	case servingv1alpha1.RuntimeCustom:
-		return custom(in.Model, engine, port)
+		return custom(in, engine, port)
 	default:
 		return Profile{}, fmt.Errorf("unknown runtime %q", in.Runtime)
 	}
@@ -208,11 +212,11 @@ func modelDir(id, revision string) string {
 	return path.Join(ModelMountPath, "hf", id, revision)
 }
 
-func custom(model servingv1alpha1.ModelSource, engine *servingv1alpha1.EngineSpec, port int32) (Profile, error) {
+func custom(in Input, engine *servingv1alpha1.EngineSpec, port int32) (Profile, error) {
 	if engine.Image == "" {
 		return Profile{}, ErrMissingImage
 	}
-	id, revision, err := modelVersion(model)
+	id, revision, err := modelVersion(in.Model)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -223,6 +227,7 @@ func custom(model servingv1alpha1.ModelSource, engine *servingv1alpha1.EngineSpe
 			{Name: EnvModelPath, Value: modelDir(id, revision)},
 			{Name: EnvModelID, Value: id},
 			{Name: EnvModelRevision, Value: revision},
+			{Name: EnvServedModelName, Value: in.ServedModelName},
 		},
 		Port:           port,
 		HealthPath:     orDefault(engine.HealthPath, CustomHealthPath),

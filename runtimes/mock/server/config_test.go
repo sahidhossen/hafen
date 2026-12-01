@@ -43,6 +43,21 @@ func TestConfigFromEnv(t *testing.T) {
 			want: Config{Port: 8080, ModelName: "mock-model", OutputTokens: 16, KVCachePerRequest: 0.1},
 		},
 		{
+			name: "served model name is the fallback",
+			env:  map[string]string{EnvServedModelName: "chat"},
+			want: Config{Port: 8000, ModelName: "chat", OutputTokens: 16, KVCachePerRequest: 0.1},
+		},
+		{
+			name: "blank mock model name falls back to served model name",
+			env:  map[string]string{EnvModelName: "  ", EnvServedModelName: "chat"},
+			want: Config{Port: 8000, ModelName: "chat", OutputTokens: 16, KVCachePerRequest: 0.1},
+		},
+		{
+			name: "mock model name wins over served model name",
+			env:  map[string]string{EnvModelName: "llama-3-8b", EnvServedModelName: "chat"},
+			want: Config{Port: 8000, ModelName: "llama-3-8b", OutputTokens: 16, KVCachePerRequest: 0.1},
+		},
+		{
 			name:    "port not a number",
 			env:     map[string]string{EnvPort: "http"},
 			wantErr: []string{"MOCK_PORT=\"http\""},

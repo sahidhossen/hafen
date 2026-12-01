@@ -11,10 +11,11 @@ Each file records one decision, why it was made and what it costs. See [0001](00
 | [0005](0005-scrape-metrics-directly.md) | Operator scrapes metrics directly, Prometheus is optional | Accepted |
 | [0006](0006-shared-go-router.md) | One shared Go router, no service mesh or Gateway API | Accepted |
 | [0007](0007-canary-analysis-in-operator.md) | Canary analysis and automatic rollback inside the operator | Accepted |
-| [0008](0008-runtime-contract.md) | Runtime contract for vLLM and custom servers | Accepted |
+| [0008](0008-runtime-contract.md) | Runtime contract for vLLM and custom servers | Accepted, extended by 0012 |
 | [0009](0009-per-model-weight-cache-pvc.md) | Per-model PVC as the weight cache | Accepted |
 | [0010](0010-testing-strategy.md) | Testing with envtest, a mock runtime and kind with Chainsaw | Accepted |
 | [0011](0011-fractional-limits-as-integer-percent.md) | Fractional limits as integer percentages | Accepted |
+| [0012](0012-served-model-name-for-custom-runtimes.md) | Served model name for custom runtimes | Accepted |
 
 ## Writing a new ADR
 

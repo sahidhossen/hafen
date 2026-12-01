@@ -1,0 +1,24 @@
+# Runs the mock model server as a custom runtime. The mock loads no weights,
+# so the model source only names the cache directory. Build and load the image
+# with "make kind-load" before applying this sample.
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  labels:
+    app.kubernetes.io/name: hafen
+    app.kubernetes.io/managed-by: kustomize
+  name: mock
+spec:
+  runtime: custom
+  model:
+    source: hf://hafen/mock
+  engine:
+    image: hafen-mock:dev
+    port: 8000
+    healthPath: /health
+    queueDepthMetric: vllm:num_requests_waiting
+  resources:
+    gpu: 0
+    memory: 128Mi
+  cache:
+    size: 1Gi
