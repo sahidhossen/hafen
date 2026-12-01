@@ -410,11 +410,12 @@ type ModelDeploymentStatus struct {
 // +kubebuilder:printcolumn:name="Endpoint",type=string,JSONPath=`.status.endpoint`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// ModelDeployment deploys and serves one model on the cluster. Its name is
-// limited to 50 characters so the names of its children, such as
-// <name>-weights, <name>-stable and <name>-canary, stay within the
-// 63-character limit for Service names.
+// ModelDeployment deploys and serves one model on the cluster. Its name
+// prefixes the names of its children, such as <name>-weights, <name>-stable
+// and <name>-canary, so it must be a DNS-1035 label, as Service names are,
+// and at most 50 characters so those names stay within the 63-character limit.
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 50",message="metadata.name must be at most 50 characters"
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="metadata.name must be a DNS-1035 label: lowercase letters, digits and '-', starting with a letter"
 type ModelDeployment struct {
 	metav1.TypeMeta `json:",inline"`
 

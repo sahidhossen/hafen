@@ -159,6 +159,18 @@ var _ = Describe("ModelDeployment validation", func() {
 		Expect(err.Error()).To(ContainSubstring("metadata.name must be at most 50 characters"))
 	})
 
+	DescribeTable("rejects names that are not DNS-1035 labels",
+		func(name string) {
+			obj := specManifest("  runtime: vllm\n  model: {source: hf://org/model}\n")
+			obj.SetName(name)
+			err := k8sClient.Create(ctx, obj)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected Invalid error, got %v", err)
+			Expect(err.Error()).To(ContainSubstring("metadata.name must be a DNS-1035 label"))
+		},
+		Entry("leading digit", "1bot"),
+		Entry("dot", "a.b"),
+	)
+
 	DescribeTable("accepts valid specs",
 		func(spec string) {
 			obj := specManifest(spec)

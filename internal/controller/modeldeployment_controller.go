@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,6 +45,8 @@ type ModelDeploymentReconciler struct {
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=serving.hafen.dev,resources=modeldeployments/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update
 
 // Reconcile moves the cluster state toward the ModelDeployment spec.
 func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -58,13 +61,18 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
-	if err := r.reconcileWeightCache(ctx, md); err != nil {
-		// A conflict only means our cached copy is stale; retry with a fresh
-		// read instead of logging an error and backing off.
-		if apierrors.IsConflict(err) {
-			return ctrl.Result{RequeueAfter: conflictRequeueDelay}, nil
+	for _, step := range []func(context.Context, *servingv1alpha1.ModelDeployment) error{
+		r.reconcileWeightCache,
+		r.reconcileStable,
+	} {
+		if err := step(ctx, md); err != nil {
+			// A conflict only means our cached copy is stale; retry with a
+			// fresh read instead of logging an error and backing off.
+			if apierrors.IsConflict(err) {
+				return ctrl.Result{RequeueAfter: conflictRequeueDelay}, nil
+			}
+			return ctrl.Result{}, err
 		}
-		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
 }
@@ -74,6 +82,8 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&servingv1alpha1.ModelDeployment{}).
 		Owns(&corev1.PersistentVolumeClaim{}).
+		Owns(&appsv1.Deployment{}).
+		Owns(&corev1.Service{}).
 		Named("modeldeployment").
 		Complete(r)
 }
