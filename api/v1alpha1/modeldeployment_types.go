@@ -52,17 +52,41 @@ type ModelSource struct {
 
 // EngineSpec overrides how the runtime is started.
 type EngineSpec struct {
-	// image replaces the default runtime image.
+	// image replaces the default runtime image. Required when runtime is custom.
 	// +optional
 	// +kubebuilder:validation:MaxLength=512
 	Image string `json:"image,omitempty"`
 
-	// args are extra flags passed to the runtime, for example to enable tool calling.
+	// args are extra flags passed to the runtime, for example to enable tool
+	// calling. They must not set --port; use port instead.
 	// +optional
 	// +listType=atomic
+	// +kubebuilder:validation:XValidation:rule="!self.exists(a, a == '--port' || a.startsWith('--port='))",message="args must not set --port; use engine.port"
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:MaxLength=1024
 	Args []string `json:"args,omitempty"`
+
+	// port is the port the model server listens on.
+	// +optional
+	// +kubebuilder:default=8000
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port *int32 `json:"port,omitempty"`
+
+	// healthPath is the HTTP path that returns 200 once the model is loaded.
+	// When unset it is /health for vllm and /healthz for custom.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^/[^\s?#]*$`
+	HealthPath string `json:"healthPath,omitempty"`
+
+	// queueDepthMetric is the Prometheus metric that reports waiting requests
+	// per pod. When unset it is vllm:num_requests_waiting for vllm; a custom
+	// runtime without it cannot be scaled on queue depth.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z_:][a-zA-Z0-9_:]*$`
+	QueueDepthMetric string `json:"queueDepthMetric,omitempty"`
 }
 
 // ResourcesSpec sets the compute each model pod gets.
@@ -179,6 +203,7 @@ type RolloutSpec struct {
 }
 
 // ModelDeploymentSpec defines the desired state of ModelDeployment.
+// +kubebuilder:validation:XValidation:rule="self.runtime != 'custom' || (has(self.engine) && has(self.engine.image) && size(self.engine.image) > 0)",message="engine.image is required when runtime is custom"
 // +kubebuilder:validation:XValidation:rule="!has(self.rollout) || !has(self.rollout.canary) || self.rollout.canary.model.source != self.model.source || self.rollout.canary.model.revision != self.model.revision",message="rollout.canary.model must differ from model in source or revision"
 type ModelDeploymentSpec struct {
 	// runtime is the model server, vllm or custom.

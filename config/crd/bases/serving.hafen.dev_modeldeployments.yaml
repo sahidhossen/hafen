@@ -64,17 +64,44 @@ spec:
                 description: engine overrides the runtime image and flags.
                 properties:
                   args:
-                    description: args are extra flags passed to the runtime, for example
-                      to enable tool calling.
+                    description: |-
+                      args are extra flags passed to the runtime, for example to enable tool
+                      calling. They must not set --port; use port instead.
                     items:
                       maxLength: 1024
                       type: string
                     maxItems: 64
                     type: array
                     x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: args must not set --port; use engine.port
+                      rule: '!self.exists(a, a == ''--port'' || a.startsWith(''--port=''))'
+                  healthPath:
+                    description: |-
+                      healthPath is the HTTP path that returns 200 once the model is loaded.
+                      When unset it is /health for vllm and /healthz for custom.
+                    maxLength: 256
+                    pattern: ^/[^\s?#]*$
+                    type: string
                   image:
-                    description: image replaces the default runtime image.
+                    description: image replaces the default runtime image. Required
+                      when runtime is custom.
                     maxLength: 512
+                    type: string
+                  port:
+                    default: 8000
+                    description: port is the port the model server listens on.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  queueDepthMetric:
+                    description: |-
+                      queueDepthMetric is the Prometheus metric that reports waiting requests
+                      per pod. When unset it is vllm:num_requests_waiting for vllm; a custom
+                      runtime without it cannot be scaled on queue depth.
+                    maxLength: 256
+                    pattern: ^[a-zA-Z_:][a-zA-Z0-9_:]*$
                     type: string
                 type: object
               model:
@@ -265,6 +292,9 @@ spec:
             - runtime
             type: object
             x-kubernetes-validations:
+            - message: engine.image is required when runtime is custom
+              rule: self.runtime != 'custom' || (has(self.engine) && has(self.engine.image)
+                && size(self.engine.image) > 0)
             - message: rollout.canary.model must differ from model in source or revision
               rule: '!has(self.rollout) || !has(self.rollout.canary) || self.rollout.canary.model.source
                 != self.model.source || self.rollout.canary.model.revision != self.model.revision'

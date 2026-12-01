@@ -116,6 +116,30 @@ var _ = Describe("ModelDeployment validation", func() {
 		Expect(*r.Analysis.MaxErrorRatePercent).To(Equal(int32(2)))
 	})
 
+	It("defaults the engine port for a custom runtime", func() {
+		md := &servingv1alpha1.ModelDeployment{
+			Name:      uniqueName("custom"),
+			Namespace: validationNamespace,
+			Spec: servingv1alpha1.ModelDeploymentSpec{
+				Runtime: servingv1alpha1.RuntimeCustom,
+				Model:   servingv1alpha1.ModelSource{Source: "hf://org/model"},
+				Engine: &servingv1alpha1.EngineSpec{
+					Image:            "ghcr.io/org/server:1.0",
+					HealthPath:       "/ready",
+					QueueDepthMetric: "te_queue_size",
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, md)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, md)).To(Succeed()) })
+
+		got := &servingv1alpha1.ModelDeployment{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: md.Name, Namespace: validationNamespace}, got)).To(Succeed())
+		Expect(*got.Spec.Engine.Port).To(Equal(int32(8000)))
+		Expect(got.Spec.Engine.HealthPath).To(Equal("/ready"))
+		Expect(got.Spec.Engine.QueueDepthMetric).To(Equal("te_queue_size"))
+	})
+
 	DescribeTable("accepts valid specs",
 		func(spec string) {
 			obj := specManifest(spec)
@@ -125,6 +149,7 @@ var _ = Describe("ModelDeployment validation", func() {
 		Entry("CPU mode with custom runtime", `
   runtime: custom
   model: {source: hf://org/model}
+  engine: {image: ghcr.io/org/server:1.0}
   resources: {gpu: 0, memory: 4Gi}`),
 		Entry("minReplicas equal to maxReplicas", `
   runtime: vllm
@@ -238,5 +263,36 @@ var _ = Describe("ModelDeployment validation", func() {
   runtime: vllm
   model: {source: hf://org/model}
   engine: {args: [`+strings.Repeat("x, ", 64)+`x]}`, "spec.engine.args"),
+		Entry("custom runtime without engine", `
+  runtime: custom
+  model: {source: hf://org/model}`, "engine.image is required when runtime is custom"),
+		Entry("custom runtime with empty image", `
+  runtime: custom
+  model: {source: hf://org/model}
+  engine: {image: ""}`, "engine.image is required when runtime is custom"),
+		Entry("port zero", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  engine: {port: 0}`, "spec.engine.port"),
+		Entry("port above 65535", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  engine: {port: 65536}`, "spec.engine.port"),
+		Entry("health path without leading slash", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  engine: {healthPath: healthz}`, "spec.engine.healthPath"),
+		Entry("invalid queue depth metric name", `
+  runtime: custom
+  model: {source: hf://org/model}
+  engine: {image: img, queueDepthMetric: "queue-depth"}`, "spec.engine.queueDepthMetric"),
+		Entry("port flag in engine args", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  engine: {args: ["--port", "9000"]}`, "args must not set --port"),
+		Entry("port flag with value in engine args", `
+  runtime: vllm
+  model: {source: hf://org/model}
+  engine: {args: ["--port=9000"]}`, "args must not set --port"),
 	)
 })
