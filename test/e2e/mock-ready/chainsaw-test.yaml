@@ -1,0 +1,58 @@
+# Smoke test: a ModelDeployment on the mock runtime becomes Ready, serves a
+# chat completion through its stable Service, and its children are garbage
+# collected when it is deleted.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: mock-ready
+spec:
+  steps:
+    - name: create the ModelDeployment
+      try:
+        - apply:
+            file: modeldeployment.yaml
+    - name: wait until it is ready
+      try:
+        - assert:
+            file: assert-ready.yaml
+    - name: send a chat completion
+      try:
+        # make e2e-run loads a digest-pinned curl image into the cluster and
+        # sets CURL_IMAGE to its local name. curl --retry retries timeouts and
+        # 408, 429 and 5xx answers, and --retry-connrefused adds refused
+        # connections, which cover the moment between the endpoint turning
+        # ready and kube-proxy routing to it. The pod is read through its logs
+        # once it finishes, because kubectl run --attach can miss the output
+        # of a container that exits quickly.
+        - script:
+            content: |
+              kubectl run chat-completion -n "$NAMESPACE" --image="${CURL_IMAGE:?set CURL_IMAGE or use make e2e-run}" \
+                --image-pull-policy=Never --restart=Never --command -- \
+                curl -sS --fail-with-body --max-time 30 --retry 10 --retry-connrefused \
+                -H 'Content-Type: application/json' \
+                -d '{"model":"mock","messages":[{"role":"user","content":"hello"}]}' \
+                "http://mock-stable.$NAMESPACE.svc:8000/v1/chat/completions"
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: chat-completion
+              status:
+                (phase == 'Succeeded' || phase == 'Failed'): true
+        - script:
+            content: |
+              kubectl logs -n "$NAMESPACE" chat-completion
+              test "$(kubectl get pod -n "$NAMESPACE" chat-completion -o jsonpath='{.status.phase}')" = Succeeded
+            check:
+              ($error == null): true
+              (contains($stdout, '"choices"')): true
+    - name: delete it and check the children are gone
+      try:
+        - delete:
+            ref:
+              apiVersion: serving.hafen.dev/v1alpha1
+              kind: ModelDeployment
+              name: mock
+        - error:
+            file: assert-children.yaml

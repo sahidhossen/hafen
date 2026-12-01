@@ -1,0 +1,19 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: mock
+spec:
+  runtime: custom
+  model:
+    source: hf://hafen/mock
+  engine:
+    # Built and loaded into the cluster by make e2e.
+    image: hafen-mock:dev
+    port: 8000
+    healthPath: /health
+    queueDepthMetric: vllm:num_requests_waiting
+  resources:
+    gpu: 0
+    memory: 128Mi
+  cache:
+    size: 1Gi

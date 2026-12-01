@@ -175,14 +175,13 @@ undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.
 
 ##@ Local cluster
 
-KIND ?= kind
 KIND_CLUSTER ?= hafen
 # KIND_NODE_IMAGE pins the Kubernetes version of the local cluster. The digest
-# matches the image published with kind v0.33.0.
+# matches the image published with KIND_VERSION.
 KIND_NODE_IMAGE ?= kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
 .PHONY: kind-up
-kind-up: ## Create the kind cluster if it does not exist.
+kind-up: kind ## Create the kind cluster if it does not exist.
 	@if "$(KIND)" get clusters | grep -qx "$(KIND_CLUSTER)"; then \
 		echo "kind cluster $(KIND_CLUSTER) already exists"; \
 		"$(KIND)" export kubeconfig --name "$(KIND_CLUSTER)"; \
@@ -191,7 +190,7 @@ kind-up: ## Create the kind cluster if it does not exist.
 	fi
 
 .PHONY: kind-down
-kind-down: ## Delete the kind cluster.
+kind-down: kind ## Delete the kind cluster.
 	"$(KIND)" delete cluster --name "$(KIND_CLUSTER)"
 
 # KIND_IMG is the operator image tag the kind targets build and load. It
@@ -201,7 +200,7 @@ KIND_IMG ?= hafen-operator:dev
 kind-load dev: IMG = $(KIND_IMG)
 
 .PHONY: kind-load
-kind-load: docker-build docker-build-mock docker-build-router ## Build the operator, mock and router images and load them into the kind cluster.
+kind-load: kind docker-build docker-build-mock docker-build-router ## Build the operator, mock and router images and load them into the kind cluster.
 	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(IMG)" "$(MOCK_IMG)" "$(ROUTER_IMG)"
 
 .PHONY: dev
@@ -210,6 +209,56 @@ dev: kind-up kind-load deploy ## Entry point for kind: create the cluster, build
 	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-controller-manager --timeout 120s
 	"$(KUBECTL)" -n hafen-system rollout restart deployment/hafen-router
 	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-router --timeout 120s
+
+##@ End-to-end tests
+
+# E2E_CLUSTER is the kind cluster make e2e creates and deletes. It is separate
+# from the dev cluster so a test run never touches local work.
+E2E_CLUSTER ?= hafen-e2e
+# E2E_KUBECONFIG keeps the test cluster out of the user's kubeconfig.
+E2E_KUBECONFIG ?= $(LOCALBIN)/e2e.kubeconfig
+# E2E_KEEP keeps the cluster after make e2e, for debugging. Any non-empty value
+# keeps it.
+E2E_KEEP ?=
+
+.PHONY: e2e
+e2e: kind chainsaw kustomize ## Run the e2e tests on a fresh kind cluster, then delete it unless E2E_KEEP is set.
+	@# One shell runs the whole flow so the trap deletes the cluster on
+	@# failure, Ctrl-C and SIGTERM alike. The delete is retried once because
+	@# the Docker daemon can fail to stop a node container on the first try.
+	@cleanup() { \
+		rc=$$?; \
+		if [ -n "$(E2E_KEEP)" ]; then \
+			echo "Kept kind cluster $(E2E_CLUSTER). Use it with: export KUBECONFIG=$(E2E_KUBECONFIG)"; \
+		else \
+			"$(KIND)" delete cluster --name "$(E2E_CLUSTER)" --kubeconfig "$(E2E_KUBECONFIG)" || \
+				"$(KIND)" delete cluster --name "$(E2E_CLUSTER)" --kubeconfig "$(E2E_KUBECONFIG)"; \
+		fi; \
+		exit $$rc; \
+	}; \
+	trap cleanup EXIT; \
+	trap 'exit 130' INT TERM; \
+	"$(KIND)" delete cluster --name "$(E2E_CLUSTER)" --kubeconfig "$(E2E_KUBECONFIG)"; \
+	KUBECONFIG="$(E2E_KUBECONFIG)" $(MAKE) --no-print-directory kind-up kind-load deploy e2e-run \
+		KIND_CLUSTER="$(E2E_CLUSTER)" IMG="$(KIND_IMG)"
+
+# E2E_CURL_IMAGE sends requests from inside the cluster in the e2e tests.
+E2E_CURL_IMAGE ?= curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+# E2E_CURL_LOCAL_IMAGE is the name E2E_CURL_IMAGE is loaded under. The tests
+# run it with imagePullPolicy Never, so nodes never pull it from Docker Hub.
+E2E_CURL_LOCAL_IMAGE ?= hafen-e2e-curl:8.17.0
+
+.PHONY: e2e-load-images
+e2e-load-images: kind ## Load the images the e2e tests use into the kind cluster.
+	@# kind load cannot import a pulled multi-platform image, so build a
+	@# single-platform copy of the pinned image under a local name.
+	echo "FROM $(E2E_CURL_IMAGE)" | $(CONTAINER_TOOL) build -t "$(E2E_CURL_LOCAL_IMAGE)" -
+	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(E2E_CURL_LOCAL_IMAGE)"
+
+.PHONY: e2e-run
+e2e-run: chainsaw e2e-load-images ## Run the e2e tests against the kind cluster KIND_CLUSTER in the current kubeconfig, with the operator deployed.
+	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-controller-manager --timeout 120s
+	CURL_IMAGE="$(E2E_CURL_LOCAL_IMAGE)" "$(CHAINSAW)" test --no-color --config test/e2e/.chainsaw.yaml test/e2e
 
 ##@ Dependencies
 
@@ -225,6 +274,8 @@ CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
+CHAINSAW ?= $(LOCALBIN)/chainsaw
+KIND ?= $(LOCALBIN)/kind
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
@@ -242,6 +293,9 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
 
 GOLANGCI_LINT_VERSION ?= v2.15.0
 CRD_REF_DOCS_VERSION ?= v0.3.0
+CHAINSAW_VERSION ?= v0.2.15
+# KIND_VERSION must match the node image digest in KIND_NODE_IMAGE.
+KIND_VERSION ?= v0.33.0
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -269,6 +323,16 @@ $(ENVTEST): $(LOCALBIN)
 crd-ref-docs: $(CRD_REF_DOCS) ## Download crd-ref-docs locally if necessary.
 $(CRD_REF_DOCS): $(LOCALBIN)
 	$(call go-install-tool,$(CRD_REF_DOCS),github.com/elastic/crd-ref-docs,$(CRD_REF_DOCS_VERSION))
+
+.PHONY: kind
+kind: $(KIND) ## Download kind locally if necessary.
+$(KIND): $(LOCALBIN)
+	$(call go-install-tool,$(KIND),sigs.k8s.io/kind,$(KIND_VERSION))
+
+.PHONY: chainsaw
+chainsaw: $(CHAINSAW) ## Download chainsaw locally if necessary.
+$(CHAINSAW): $(LOCALBIN)
+	$(call go-install-tool,$(CHAINSAW),github.com/kyverno/chainsaw,$(CHAINSAW_VERSION))
 
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.

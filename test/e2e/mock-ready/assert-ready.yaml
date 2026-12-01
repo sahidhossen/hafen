@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mock-weights
+status:
+  phase: Bound
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-stable
+status:
+  readyReplicas: 1
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  labels:
+    kubernetes.io/service-name: mock-stable
+endpoints:
+  - conditions:
+      ready: true
+---
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: mock
+status:
+  phase: Ready
+  (conditions[?type == 'Ready']):
+    - status: "True"

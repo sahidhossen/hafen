@@ -1,0 +1,33 @@
+# Chainsaw settings for the Hafen e2e suite. Run it with make e2e, or with
+# make e2e-run against a cluster that already has the operator deployed.
+apiVersion: chainsaw.kyverno.io/v1alpha2
+kind: Configuration
+metadata:
+  name: hafen-e2e
+spec:
+  timeouts:
+    apply: 30s
+    # Covers pulling images and the first pod start on a fresh kind node.
+    assert: 3m
+    cleanup: 2m
+    delete: 2m
+    error: 2m
+    exec: 3m
+  execution:
+    # Tests share one operator and one node, so they run one at a time until
+    # each test is known to be independent of the others' load.
+    parallel: 1
+    failFast: false
+  error:
+    catch:
+      - events: {}
+      - describe:
+          apiVersion: serving.hafen.dev/v1alpha1
+          kind: ModelDeployment
+      - describe:
+          apiVersion: v1
+          kind: Pod
+      - podLogs:
+          namespace: hafen-system
+          selector: control-plane=controller-manager
+          tail: 200

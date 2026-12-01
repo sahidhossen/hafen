@@ -74,3 +74,19 @@ jobs:
         run: make docker-build-mock MOCK_IMG=hafen-mock:ci
       - name: Build router image
         run: make docker-build-router ROUTER_IMG=hafen-router:ci
+
+  e2e:
+    name: e2e on kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+      - name: Run e2e tests
+        run: make e2e

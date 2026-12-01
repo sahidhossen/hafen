@@ -1,0 +1,15 @@
+# The error operation passes only when none of these objects exist.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-stable
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-stable
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mock-weights

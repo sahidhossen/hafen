@@ -16,15 +16,27 @@ You need:
 
 - Go (the version in `go.mod`)
 - Docker
-- [kind](https://kind.sigs.k8s.io/) and kubectl for end-to-end tests
+- kubectl for the local cluster and end-to-end tests
 
-Other tools (controller-gen, envtest, golangci-lint, kustomize) are downloaded into `bin/` by the Makefile on first use.
+Other tools (controller-gen, envtest, golangci-lint, kustomize, kind, chainsaw) are downloaded into `bin/` by the Makefile on first use.
 
 ```bash
 git clone https://github.com/sahidhossen/hafen.git
 cd hafen
 make build test lint
 ```
+
+### Local cluster and e2e tests
+
+```bash
+make dev            # create the kind cluster "hafen", build and load images, deploy the operator
+make kind-down      # delete it
+make e2e            # run the Chainsaw tests in test/e2e on a fresh "hafen-e2e" cluster, then delete it
+E2E_KEEP=1 make e2e # keep the cluster afterwards; it prints the KUBECONFIG to use
+make e2e-run        # run the tests against an existing kind cluster with the operator deployed
+```
+
+The e2e tests use the mock runtime, so they need no GPU and download no model.
 
 ## Making a change
 
