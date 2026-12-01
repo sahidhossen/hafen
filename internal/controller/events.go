@@ -37,6 +37,7 @@ const (
 	eventWorkloadUpdated   = "WorkloadUpdated"
 	eventServiceCreated    = "ServiceCreated"
 	eventReconcileFailed   = "ReconcileFailed"
+	eventInsufficientMem   = "InsufficientMemory"
 	eventPhaseChanged      = "PhaseChanged"
 	eventCanaryCreated     = "CanaryCreated"
 	eventCanaryReady       = "CanaryReady"
@@ -90,8 +91,11 @@ func (r *ModelDeploymentReconciler) recordStatusEvents(
 		old := meta.FindStatusCondition(previous.Conditions, conditionDegraded)
 		if old == nil || old.Status != c.Status || old.Reason != c.Reason || old.Message != c.Message {
 			reason := eventReconcileFailed
-			if c.Reason == reasonCacheResizeFailed {
+			switch c.Reason {
+			case reasonCacheResizeFailed:
 				reason = eventCacheResizeFailed
+			case reasonInsufficientMemory:
+				reason = eventInsufficientMem
 			}
 			r.eventf(md, nil, corev1.EventTypeWarning, reason, actionReconcile, "%s", c.Message)
 		}

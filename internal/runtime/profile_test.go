@@ -20,6 +20,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -325,7 +326,7 @@ func TestModelPath(t *testing.T) {
 }
 
 func TestVLLMCPUArgs(t *testing.T) {
-	fourGi := resource.MustParse("4Gi")
+	sixGi := resource.MustParse("6Gi")
 	tests := []struct {
 		name      string
 		resources *servingv1alpha1.ResourcesSpec
@@ -333,9 +334,9 @@ func TestVLLMCPUArgs(t *testing.T) {
 		wantExtra []string
 	}{
 		{
-			name:      "memory sizes the kv cache to a quarter",
-			resources: &servingv1alpha1.ResourcesSpec{Memory: &fourGi},
-			wantExtra: []string{"--kv-cache-memory-bytes", "1073741824", "--max-model-len", "8192"},
+			name:      "kv cache gets half of the memory above the baseline",
+			resources: &servingv1alpha1.ResourcesSpec{Memory: &sixGi},
+			wantExtra: []string{"--kv-cache-memory-bytes", "1610612736", "--max-model-len", "8192"},
 		},
 		{
 			name:      "no memory leaves the kv cache to vllm",
@@ -343,13 +344,23 @@ func TestVLLMCPUArgs(t *testing.T) {
 		},
 		{
 			name:      "user flags win and are not duplicated",
-			resources: &servingv1alpha1.ResourcesSpec{Memory: &fourGi},
+			resources: &servingv1alpha1.ResourcesSpec{Memory: &sixGi},
 			userArgs:  []string{"--max-model-len=4096", "--kv_cache_memory_bytes", "512"},
 			wantExtra: []string{"--max-model-len=4096", "--kv_cache_memory_bytes", "512"},
 		},
 		{
+			name:      "user kv cache size skips the memory floor",
+			resources: &servingv1alpha1.ResourcesSpec{Memory: new(resource.MustParse("2Gi"))},
+			userArgs:  []string{"--kv-cache-memory-bytes=268435456"},
+			wantExtra: []string{"--max-model-len", "8192", "--kv-cache-memory-bytes=268435456"},
+		},
+		{
 			name:      "gpu pods get no cpu args",
-			resources: &servingv1alpha1.ResourcesSpec{GPU: 1, Memory: &fourGi},
+			resources: &servingv1alpha1.ResourcesSpec{GPU: 1, Memory: &sixGi},
+		},
+		{
+			name:      "gpu pods skip the memory floor",
+			resources: &servingv1alpha1.ResourcesSpec{GPU: 1, Memory: new(resource.MustParse("1Gi"))},
 		},
 	}
 	for _, tt := range tests {
@@ -370,5 +381,54 @@ func TestVLLMCPUArgs(t *testing.T) {
 				t.Errorf("args = %q, want %q", p.Args, want)
 			}
 		})
+	}
+}
+
+func TestCPUKVCacheBytes(t *testing.T) {
+	const gi, mi = int64(1 << 30), int64(1 << 20)
+	tests := []struct {
+		name    string
+		memory  int64
+		want    int64
+		wantErr bool
+	}{
+		{name: "smallest accepted memory gets the floor", memory: 6 * gi, want: 1536 * mi},
+		{name: "one byte under the minimum is refused", memory: 6*gi - 1, wantErr: true},
+		{name: "4Gi is refused", memory: 4 * gi, wantErr: true},
+		{name: "memory below the baseline is refused", memory: 2 * gi, wantErr: true},
+		{name: "zero memory is refused", memory: 0, wantErr: true},
+		{name: "8Gi", memory: 8 * gi, want: 2560 * mi},
+		{name: "16Gi", memory: 16 * gi, want: 6656 * mi},
+		{name: "odd byte rounds down", memory: 7*gi + 1, want: 2 * gi},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := CPUKVCacheBytes(tt.memory)
+			if tt.wantErr {
+				if !errors.Is(err, ErrInsufficientMemory) {
+					t.Fatalf("CPUKVCacheBytes(%d) error = %v, want ErrInsufficientMemory", tt.memory, err)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("CPUKVCacheBytes(%d) = %d, %v; want %d", tt.memory, got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewVLLMCPUWithTooLittleMemory(t *testing.T) {
+	_, err := New(Input{
+		ServedModelName: "bot",
+		Runtime:         servingv1alpha1.RuntimeVLLM,
+		Model:           qwen,
+		Resources:       &servingv1alpha1.ResourcesSpec{Memory: new(resource.MustParse("4Gi"))},
+	})
+	if !errors.Is(err, ErrInsufficientMemory) {
+		t.Fatalf("New() error = %v, want ErrInsufficientMemory", err)
+	}
+	want := "memory 4Gi leaves a 512Mi KV cache after the 3Gi runtime baseline; request at least 6Gi"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("New() error = %q, want it to contain %q", err, want)
 	}
 }

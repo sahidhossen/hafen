@@ -32,6 +32,7 @@ import (
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 	"github.com/sahidhossen/hafen/internal/phase"
 	"github.com/sahidhossen/hafen/internal/rollout"
+	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
 )
 
 const (
@@ -50,6 +51,9 @@ const (
 	reasonReconcileSucceeded = "ReconcileSucceeded"
 	reasonReconcileError     = "ReconcileError"
 	reasonCacheResizeFailed  = "CacheResizeFailed"
+	// reasonInsufficientMemory marks a vLLM CPU spec whose memory request
+	// cannot hold the runtime and a KV cache, so no pod is rendered.
+	reasonInsufficientMemory = "InsufficientMemory"
 
 	reasonColdStartTimeoutExceeded = "ColdStartTimeoutExceeded"
 	reasonAnalysisPending          = "AnalysisPending"
@@ -93,6 +97,8 @@ func (r *ModelDeploymentReconciler) computeStatus(
 		Reason: reasonReconcileSucceeded, Message: "Reconcile succeeded",
 	}
 	switch {
+	case errors.Is(reconcileErr, hafenruntime.ErrInsufficientMemory):
+		degraded.Status, degraded.Reason, degraded.Message = metav1.ConditionTrue, reasonInsufficientMemory, reconcileErr.Error()
 	case reconcileErr != nil:
 		degraded.Status, degraded.Reason, degraded.Message = metav1.ConditionTrue, reasonReconcileError, reconcileErr.Error()
 	case obs.cacheResizeFailure != "":

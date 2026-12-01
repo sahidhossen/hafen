@@ -175,7 +175,7 @@ var _ = Describe("Stable Deployment and Service", func() {
 		create(servingv1alpha1.ModelDeploymentSpec{
 			Runtime:   servingv1alpha1.RuntimeVLLM,
 			Model:     servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-0.6B"},
-			Resources: &servingv1alpha1.ResourcesSpec{GPU: 0, Memory: new(resource.MustParse("4Gi"))},
+			Resources: &servingv1alpha1.ResourcesSpec{GPU: 0, Memory: new(resource.MustParse("6Gi"))},
 		})
 		reconcileOnce()
 
@@ -183,16 +183,16 @@ var _ = Describe("Stable Deployment and Service", func() {
 		Expect(*dep.Spec.Strategy.RollingUpdate.MaxSurge).To(Equal(intstr.FromString("25%")))
 		Expect(*dep.Spec.Strategy.RollingUpdate.MaxUnavailable).To(Equal(intstr.FromString("25%")))
 		Expect(dep.Spec.Template.Spec.Volumes[1].EmptyDir.SizeLimit.Cmp(resource.MustParse("2Gi"))).To(Equal(0),
-			"half of 4Gi is not below the 2Gi cap")
+			"half of 6Gi is not below the 2Gi cap")
 
 		c := modelServer(dep)
 		Expect(c.Image).To(Equal(hafenruntime.VLLMCPUImage))
 		Expect(c.SecurityContext.Capabilities.Add).To(ConsistOf(corev1.Capability("SYS_NICE")))
 		Expect(c.SecurityContext.Capabilities.Drop).To(ConsistOf(corev1.Capability("ALL")))
-		Expect(c.Args).To(ContainElements("--kv-cache-memory-bytes", "1073741824", "--max-model-len", "8192"),
-			"the KV cache gets a quarter of the 4Gi memory request")
+		Expect(c.Args).To(ContainElements("--kv-cache-memory-bytes", "1610612736", "--max-model-len", "8192"),
+			"the KV cache gets half of the 6Gi memory request above the 3Gi baseline")
 		Expect(c.Resources.Limits).NotTo(HaveKey(corev1.ResourceName("nvidia.com/gpu")))
-		Expect(c.Resources.Limits.Memory().Cmp(resource.MustParse("4Gi"))).To(Equal(0))
+		Expect(c.Resources.Limits.Memory().Cmp(resource.MustParse("6Gi"))).To(Equal(0))
 	})
 
 	It("downloads the weights in an init container with the token from a Secret", func() {
@@ -284,6 +284,7 @@ var _ = Describe("Stable Deployment and Service", func() {
 		create(servingv1alpha1.ModelDeploymentSpec{
 			Runtime:   servingv1alpha1.RuntimeVLLM,
 			Model:     servingv1alpha1.ModelSource{Source: "hf://org/model"},
+			Engine:    &servingv1alpha1.EngineSpec{Args: []string{"--kv-cache-memory-bytes=268435456"}},
 			Resources: &servingv1alpha1.ResourcesSpec{Memory: new(resource.MustParse("3Gi"))},
 		})
 		reconcileOnce()

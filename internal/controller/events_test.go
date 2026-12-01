@@ -26,6 +26,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -34,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
+	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
 )
 
 const testRouterEndpoint = "http://router.test.svc/v1"
@@ -200,6 +203,33 @@ var _ = Describe("ModelDeployment events", func() {
 		Expect(k8sClient.Update(ctx, md)).To(Succeed())
 		Expect(reconcileMD()).To(Succeed())
 		Expect(drainEvents(recorder)).To(ConsistOf("Normal CacheResized resized pvc " + pvcKey.Name + " from 20Gi to 30Gi"))
+	})
+
+	It("refuses a vllm cpu pod without memory for the kv cache instead of rendering one", func() {
+		create(nil)
+		md.Spec.Resources = &servingv1alpha1.ResourcesSpec{Memory: new(resource.MustParse("4Gi"))}
+		Expect(k8sClient.Update(ctx, md)).To(Succeed())
+
+		Expect(reconcileMD()).To(MatchError(hafenruntime.ErrInsufficientMemory))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, stableKey, &appsv1.Deployment{}))).To(BeTrue(),
+			"a pod that would be OOM-killed in warmup is never rendered")
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(md), md)).To(Succeed())
+		degraded := meta.FindStatusCondition(md.Status.Conditions, conditionDegraded)
+		Expect(degraded).NotTo(BeNil())
+		Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+		Expect(degraded.Reason).To(Equal(reasonInsufficientMemory))
+		Expect(md.Status.Phase).To(Equal(servingv1alpha1.PhaseFailed))
+		Expect(drainEvents(recorder)).To(ContainElement(
+			"Warning InsufficientMemory build stable runtime profile for default/" + md.Name +
+				": memory too small for vllm on cpu: memory 4Gi leaves a 512Mi KV cache after the 3Gi runtime baseline; " +
+				"request at least 6Gi or set --kv-cache-memory-bytes in engine.args"))
+
+		By("starting the workload once the memory request is raised")
+		md.Spec.Resources.Memory = new(resource.MustParse("6Gi"))
+		Expect(k8sClient.Update(ctx, md)).To(Succeed())
+		Expect(reconcileMD()).To(Succeed())
+		Expect(k8sClient.Get(ctx, stableKey, &appsv1.Deployment{})).To(Succeed())
 	})
 })
 

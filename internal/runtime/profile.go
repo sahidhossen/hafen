@@ -26,6 +26,8 @@ import (
 	"strconv"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/resource"
+
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 )
 
@@ -72,9 +74,20 @@ const (
 	// model's full context does not fit the KV cache, and most models
 	// advertise a context far longer than a CPU pod's cache holds.
 	CPUMaxModelLen = 8192
-	// cpuKVCacheDivisor gives the KV cache a quarter of a CPU pod's memory.
-	// The rest holds the weights, activations and the Python runtime.
-	cpuKVCacheDivisor = 4
+	// CPUBaselineBytes is reserved for the vLLM CPU runtime before the rest of
+	// a pod's memory is split. On kind, vLLM 0.34 used about 2.2GiB besides
+	// the weights and KV cache (three Python processes with torch); the rest
+	// is headroom for /dev/shm and warmup.
+	CPUBaselineBytes int64 = 3 << 30
+	// MinCPUKVCacheBytes is the smallest KV cache Hafen gives a vLLM CPU pod,
+	// which makes 6GiB the smallest memory request. Qwen3-0.6B, about the
+	// smallest model worth serving, loads as 2.1GiB of weights and needs
+	// 0.9GiB of KV cache for one CPUMaxModelLen sequence; on kind it was
+	// OOM-killed in warmup at 4GiB and 5GiB and served at 6GiB.
+	MinCPUKVCacheBytes int64 = 1536 << 20
+	// MinCPUMemoryBytes is the smallest memory request a vLLM CPU pod accepts
+	// unless engine.args set --kv-cache-memory-bytes.
+	MinCPUMemoryBytes = CPUBaselineBytes + 2*MinCPUKVCacheBytes
 
 	hfScheme = "hf://"
 )
@@ -123,6 +136,10 @@ var ErrPortArg = errors.New("engine.args must not set --port; use engine.port")
 
 // ErrMissingImage is returned for a custom runtime without engine.image.
 var ErrMissingImage = errors.New("engine.image is required for the custom runtime")
+
+// ErrInsufficientMemory is returned for a vLLM CPU pod whose memory request
+// leaves less than MinCPUKVCacheBytes for the KV cache.
+var ErrInsufficientMemory = errors.New("memory too small for vllm on cpu")
 
 // New returns the container profile for in.
 func New(in Input) (Profile, error) {
@@ -200,7 +217,11 @@ func vllm(in Input, engine *servingv1alpha1.EngineSpec, port int32) (Profile, er
 	if cpu {
 		p.Image = VLLMCPUImage
 		p.Capabilities = []string{CapSysNice}
-		p.Args = append(p.Args, cpuArgs(in.Resources, engine.Args)...)
+		args, err := cpuArgs(in.Resources, engine.Args)
+		if err != nil {
+			return Profile{}, err
+		}
+		p.Args = append(p.Args, args...)
 	}
 	p.Args = append(p.Args, engine.Args...)
 	if engine.Image != "" {
@@ -212,16 +233,41 @@ func vllm(in Input, engine *servingv1alpha1.EngineSpec, port int32) (Profile, er
 // cpuArgs sizes a vLLM CPU pod to its memory request. vLLM sizes the CPU KV
 // cache without regard to the pod's memory limit, so without an explicit size
 // a small pod is OOM-killed. Flags the user already sets are left out.
-func cpuArgs(res *servingv1alpha1.ResourcesSpec, userArgs []string) []string {
+//
+// The KV cache gets half of what is left after CPUBaselineBytes; the other
+// half holds the weights, activations and /dev/shm. A request that leaves less
+// than MinCPUKVCacheBytes returns ErrInsufficientMemory, because such a pod
+// would be OOM-killed in warmup over and over instead of failing once.
+func cpuArgs(res *servingv1alpha1.ResourcesSpec, userArgs []string) ([]string, error) {
 	var args []string
 	if res != nil && res.Memory != nil && !hasFlag(userArgs, "--kv-cache-memory-bytes") {
-		kvBytes := res.Memory.Value() / cpuKVCacheDivisor
+		kvBytes, err := CPUKVCacheBytes(res.Memory.Value())
+		if err != nil {
+			return nil, err
+		}
 		args = append(args, "--kv-cache-memory-bytes", strconv.FormatInt(kvBytes, 10))
 	}
 	if !hasFlag(userArgs, "--max-model-len") {
 		args = append(args, "--max-model-len", strconv.Itoa(CPUMaxModelLen))
 	}
-	return args
+	return args, nil
+}
+
+// CPUKVCacheBytes returns the KV cache size of a vLLM CPU pod with
+// memoryBytes of memory: (memoryBytes - CPUBaselineBytes) / 2. It returns
+// ErrInsufficientMemory when that is below MinCPUKVCacheBytes.
+func CPUKVCacheBytes(memoryBytes int64) (int64, error) {
+	kv := (memoryBytes - CPUBaselineBytes) / 2
+	if kv < MinCPUKVCacheBytes {
+		return 0, fmt.Errorf("%w: memory %s leaves a %s KV cache after the %s runtime baseline; "+
+			"request at least %s or set --kv-cache-memory-bytes in engine.args",
+			ErrInsufficientMemory, quantity(memoryBytes), quantity(max(kv, 0)), quantity(CPUBaselineBytes), quantity(MinCPUMemoryBytes))
+	}
+	return kv, nil
+}
+
+func quantity(b int64) string {
+	return resource.NewQuantity(b, resource.BinarySI).String()
 }
 
 // hasFlag reports whether args set flag, in --flag, --flag=v or the
