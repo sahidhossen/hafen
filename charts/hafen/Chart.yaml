@@ -1,0 +1,16 @@
+apiVersion: v2
+name: hafen
+description: Kubernetes operator for serving LLMs, with autoscaling on LLM metrics, scale to zero and canary rollouts.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/sahidhossen/hafen
+sources:
+  - https://github.com/sahidhossen/hafen
+keywords:
+  - llm
+  - inference
+  - operator
+  - vllm
+  - autoscaling

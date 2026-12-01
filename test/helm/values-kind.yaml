@@ -1,0 +1,10 @@
+# Values for make helm-test on kind. The images are built locally and loaded
+# into the node, and the mock runtime needs no weights, so nothing is pulled.
+operator:
+  image:
+    pullPolicy: Never
+  scaleDownDelay: 20s
+  weightDownloaderImage: ""
+router:
+  image:
+    pullPolicy: Never

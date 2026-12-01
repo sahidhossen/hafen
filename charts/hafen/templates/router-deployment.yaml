@@ -1,0 +1,104 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hafen.router.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+    app.kubernetes.io/component: router
+spec:
+  replicas: {{ .Values.router.replicas }}
+  selector:
+    matchLabels:
+      {{- include "hafen.router.selectorLabels" . | nindent 6 }}
+  # Surge first so the endpoint never loses a ready pod during a rollout.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: router
+        {{- with .Values.router.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "hafen.router.selectorLabels" . | nindent 8 }}
+        # The operator only caches pods managed by hafen, and it scrapes the
+        # router pods for the requests they hold at zero replicas.
+        app.kubernetes.io/managed-by: hafen
+        {{- with .Values.router.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "hafen.router.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: {{ .Values.router.terminationGracePeriodSeconds }}
+      containers:
+        - name: router
+          image: {{ include "hafen.image" (dict "image" .Values.router.image "root" .) }}
+          imagePullPolicy: {{ .Values.router.image.pullPolicy }}
+          args:
+            - --listen-address=:8080
+            - --metrics-bind-address=:{{ .Values.router.metricsPort }}
+            - --max-body-bytes={{ int64 .Values.router.maxBodyBytes }}
+            - --max-pending-per-model={{ int .Values.router.maxPendingPerModel }}
+            {{- with .Values.router.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.router.metricsPort }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.router.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+      {{- with .Values.router.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.router.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        {{- if .Values.router.affinity }}
+        {{- toYaml .Values.router.affinity | nindent 8 }}
+        {{- else }}
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "hafen.router.selectorLabels" . | nindent 20 }}
+        {{- end }}

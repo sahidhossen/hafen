@@ -1,0 +1,153 @@
+# Default values for the Hafen chart. Everything is installed into the
+# release namespace: helm install hafen charts/hafen -n hafen-system --create-namespace
+
+# -- Overrides the chart name in app.kubernetes.io/name.
+nameOverride: ""
+# -- Overrides the prefix of every object name. A release called hafen
+# already gets the plain prefix hafen.
+fullnameOverride: ""
+
+# -- Secrets for pulling the operator and router images.
+imagePullSecrets: []
+
+# -- Price of one GPU for one hour, in your currency, for example "2.50".
+# Reserved for the cost metrics (cost per hour and per 1M tokens), which are
+# coming soon. The operator does not read it yet.
+gpuPricePerHour: ""
+
+operator:
+  image:
+    repository: ghcr.io/sahidhossen/hafen-operator
+    # -- Defaults to the chart appVersion.
+    tag: ""
+    # -- Optional digest, for example sha256:..., pinned in addition to the tag.
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # -- More than one replica only adds standby pods: leader election keeps
+  # one active.
+  replicas: 1
+
+  # -- Elects one active operator. Keep it on when replicas is above 1.
+  leaderElect: true
+
+  # -- How long demand must stay below the current replica count before one
+  # stable pod is removed (--scale-down-delay).
+  scaleDownDelay: 5m
+
+  # -- Init container image that downloads model weights into the cache
+  # (--weight-downloader-image). It must have python3 and huggingface_hub.
+  # Set it to "" to skip the download: the cache PVC must then hold the
+  # weights under /models/hf/<org>/<name>/<revision> ahead of time.
+  weightDownloaderImage: vllm/vllm-openai-cpu:v0.34.0
+
+  # -- Enables HTTP/2 for the metrics server (--enable-http2). Off because
+  # of the HTTP/2 Rapid Reset CVEs.
+  enableHTTP2: false
+
+  # -- Extra command line flags, for example --zap-log-level=debug.
+  extraArgs: []
+
+  serviceAccount:
+    # -- Defaults to <fullname>-controller-manager.
+    name: ""
+    annotations: {}
+
+  resources:
+    limits:
+      cpu: 500m
+      memory: 128Mi
+    requests:
+      cpu: 10m
+      memory: 64Mi
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+router:
+  image:
+    repository: ghcr.io/sahidhossen/hafen-router
+    # -- Defaults to the chart appVersion.
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # -- The router is stateless. Two replicas keep the endpoint up while one
+  # restarts.
+  replicas: 2
+
+  # -- The largest request body the proxy accepts, in bytes (--max-body-bytes).
+  maxBodyBytes: 10485760
+
+  # -- The most requests held for one model while it scales up from zero.
+  # Further requests get 503 (--max-pending-per-model).
+  maxPendingPerModel: 1000
+
+  # -- Port the router pods serve /metrics on. The operator scrapes it for
+  # the requests held at zero replicas.
+  metricsPort: 9090
+
+  # -- Extra command line flags.
+  extraArgs: []
+
+  service:
+    type: ClusterIP
+    port: 80
+
+  podDisruptionBudget:
+    enabled: true
+    # -- With one replica this blocks node drains; lower it or disable the
+    # budget.
+    minAvailable: 1
+
+  serviceAccount:
+    # -- Defaults to <fullname>-router.
+    name: ""
+    annotations: {}
+
+  resources:
+    limits:
+      cpu: "1"
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 64Mi
+
+  # -- Seconds a stopping router pod gets to finish streaming responses.
+  terminationGracePeriodSeconds: 40
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  # -- Empty spreads the router pods across nodes when it can.
+  affinity: {}
+
+# -- Creates admin, editor and viewer ClusterRoles for ModelDeployments,
+# for cluster admins to bind to users.
+userRoles:
+  enabled: true
+
+# Prometheus Operator objects. They need the monitoring.coreos.com CRDs.
+serviceMonitor:
+  # -- Creates a ServiceMonitor for the operator metrics and a PodMonitor for
+  # the router metrics.
+  enabled: false
+  # -- Extra labels, for example the release label your Prometheus selects.
+  labels: {}
+  interval: 30s
+  # -- TLS settings for the operator's HTTPS metrics endpoint. The default
+  # skips verification of its self-signed certificate.
+  operatorTlsConfig:
+    insecureSkipVerify: true
+
+networkPolicy:
+  # -- Allows ingress to the operator metrics port only from namespaces that
+  # match namespaceSelector.
+  enabled: false
+  namespaceSelector:
+    matchLabels:
+      metrics: enabled

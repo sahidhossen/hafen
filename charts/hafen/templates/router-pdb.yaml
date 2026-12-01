@@ -1,0 +1,15 @@
+{{- if .Values.router.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "hafen.router.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+    app.kubernetes.io/component: router
+spec:
+  minAvailable: {{ .Values.router.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "hafen.router.selectorLabels" . | nindent 6 }}
+{{- end }}

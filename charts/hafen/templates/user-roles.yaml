@@ -1,0 +1,13 @@
+{{- if .Values.userRoles.enabled }}
+{{- range $role := list "admin" "editor" "viewer" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "hafen.fullname" $ }}-modeldeployment-{{ $role }}-role
+  labels:
+    {{- include "hafen.labels" $ | nindent 4 }}
+rules:
+  {{- include "hafen.rbacRules" (dict "root" $ "file" (printf "modeldeployment_%s_role.yaml" $role)) | nindent 2 }}
+{{- end }}
+{{- end }}

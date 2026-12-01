@@ -1,0 +1,23 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "hafen.fullname" . }}-router-role
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+rules:
+  {{- include "hafen.rbacRules" (dict "root" . "file" "router_role.yaml") | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "hafen.fullname" . }}-router-rolebinding
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "hafen.fullname" . }}-router-role
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hafen.router.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}

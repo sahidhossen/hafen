@@ -1,0 +1,86 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "hafen.fullname" . }}-manager-role
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+rules:
+  {{- include "hafen.rbacRules" (dict "root" . "file" "role.yaml") | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "hafen.fullname" . }}-manager-rolebinding
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "hafen.fullname" . }}-manager-role
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hafen.operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "hafen.fullname" . }}-leader-election-role
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+rules:
+  {{- include "hafen.rbacRules" (dict "root" . "file" "leader_election_role.yaml") | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "hafen.fullname" . }}-leader-election-rolebinding
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "hafen.fullname" . }}-leader-election-role
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hafen.operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# The operator checks the token of every /metrics request, so it needs to
+# create TokenReviews and SubjectAccessReviews.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "hafen.fullname" . }}-metrics-auth-role
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+rules:
+  {{- include "hafen.rbacRules" (dict "root" . "file" "metrics_auth_role.yaml") | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "hafen.fullname" . }}-metrics-auth-rolebinding
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "hafen.fullname" . }}-metrics-auth-role
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hafen.operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Bind this to the service account of your Prometheus to let it scrape the
+# operator metrics.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "hafen.fullname" . }}-metrics-reader
+  labels:
+    {{- include "hafen.labels" . | nindent 4 }}
+rules:
+  {{- include "hafen.rbacRules" (dict "root" . "file" "metrics_reader_role.yaml") | nindent 2 }}

@@ -1,0 +1,24 @@
+# The router only reads ModelDeployments and EndpointSlices to find where to
+# send each request, in every namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: hafen
+    app.kubernetes.io/managed-by: kustomize
+  name: router-role
+rules:
+- apiGroups:
+  - serving.hafen.dev
+  resources:
+  - modeldeployments
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - list
+  - watch

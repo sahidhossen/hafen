@@ -53,6 +53,19 @@ help: ## Display this help.
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+	@$(MAKE) --no-print-directory helm-sync
+
+# HELM_RBAC_FILES are the roles in config/rbac whose rules the chart reads, so
+# both installs grant the same permissions.
+HELM_RBAC_FILES = role.yaml leader_election_role.yaml metrics_auth_role.yaml metrics_reader_role.yaml \
+	router_role.yaml modeldeployment_admin_role.yaml modeldeployment_editor_role.yaml modeldeployment_viewer_role.yaml
+
+.PHONY: helm-sync
+helm-sync: ## Copy the CRDs and RBAC rules from config/ into charts/hafen. make manifests runs it.
+	rm -f charts/hafen/crds/*.yaml charts/hafen/files/rbac/*.yaml
+	mkdir -p charts/hafen/crds charts/hafen/files/rbac
+	cp config/crd/bases/*.yaml charts/hafen/crds/
+	cp $(addprefix config/rbac/,$(HELM_RBAC_FILES)) charts/hafen/files/rbac/
 
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
@@ -321,6 +334,82 @@ e2e-real-run: chainsaw ## Run the tests in test/e2e-real against the kind cluste
 	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-router --timeout 120s
 	CURL_IMAGE="$(E2E_CURL_LOCAL_IMAGE)" "$(CHAINSAW)" test --no-color --config test/e2e-real/.chainsaw.yaml test/e2e-real
 
+##@ Helm chart
+
+# HELM_TEST_CLUSTER is the kind cluster make helm-test creates and deletes.
+HELM_TEST_CLUSTER ?= hafen-helm
+HELM_TEST_KUBECONFIG ?= $(LOCALBIN)/helm-test.kubeconfig
+HELM_TEST_NAMESPACE ?= hafen-system
+# HELM_TEST_MODEL_NAMESPACE holds the mock ModelDeployment, apart from the
+# operator, to check the chart works across namespaces.
+HELM_TEST_MODEL_NAMESPACE ?= hafen-helm-test
+
+.PHONY: helm-lint
+helm-lint: helm ## Lint the chart with the default values and the kind test values.
+	"$(HELM)" lint --strict charts/hafen
+	"$(HELM)" lint --strict charts/hafen -f test/helm/values-kind.yaml \
+		--set serviceMonitor.enabled=true --set networkPolicy.enabled=true
+	@# Names, the router Service and its selector follow the release, so render
+	@# a release that is not called hafen in another namespace too.
+	"$(HELM)" template foo charts/hafen -n bar > /dev/null
+
+.PHONY: helm-test
+helm-test: kind helm helm-lint ## Install the chart on a fresh kind cluster with local images and check a mock model goes Ready, then delete the cluster unless E2E_KEEP is set.
+	@# Same cleanup as make e2e: one shell, so the trap always deletes the cluster.
+	@cleanup() { \
+		rc=$$?; \
+		if [ -n "$(E2E_KEEP)" ]; then \
+			echo "Kept kind cluster $(HELM_TEST_CLUSTER). Use it with: export KUBECONFIG=$(HELM_TEST_KUBECONFIG)"; \
+		else \
+			"$(KIND)" delete cluster --name "$(HELM_TEST_CLUSTER)" --kubeconfig "$(HELM_TEST_KUBECONFIG)" || \
+				"$(KIND)" delete cluster --name "$(HELM_TEST_CLUSTER)" --kubeconfig "$(HELM_TEST_KUBECONFIG)"; \
+		fi; \
+		exit $$rc; \
+	}; \
+	trap cleanup EXIT; \
+	trap 'exit 130' INT TERM; \
+	"$(KIND)" delete cluster --name "$(HELM_TEST_CLUSTER)" --kubeconfig "$(HELM_TEST_KUBECONFIG)"; \
+	KUBECONFIG="$(HELM_TEST_KUBECONFIG)" $(MAKE) --no-print-directory kind-up helm-test-load helm-test-run \
+		KIND_CLUSTER="$(HELM_TEST_CLUSTER)" IMG="$(KIND_IMG)"
+
+.PHONY: helm-test-load
+helm-test-load: kind docker-build docker-build-router docker-build-mock ## Build and load the images make helm-test needs into the kind cluster.
+	echo "FROM $(E2E_CURL_IMAGE)" | $(CONTAINER_TOOL) build -t "$(E2E_CURL_LOCAL_IMAGE)" -
+	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(IMG)" "$(ROUTER_IMG)" "$(MOCK_IMG)" "$(E2E_CURL_LOCAL_IMAGE)"
+
+# image-repo and image-tag split an image reference like hafen-router:dev.
+image-repo = $(firstword $(subst :, ,$(1)))
+image-tag = $(lastword $(subst :, ,$(1)))
+
+.PHONY: helm-test-run
+helm-test-run: helm ## Install the chart into the cluster in the current kubeconfig and check the mock sample goes Ready and answers through the router.
+	"$(HELM)" upgrade --install hafen charts/hafen --namespace "$(HELM_TEST_NAMESPACE)" --create-namespace \
+		-f test/helm/values-kind.yaml \
+		--set operator.image.repository="$(call image-repo,$(IMG))" --set operator.image.tag="$(call image-tag,$(IMG))" \
+		--set router.image.repository="$(call image-repo,$(ROUTER_IMG))" --set router.image.tag="$(call image-tag,$(ROUTER_IMG))" \
+		--wait --timeout 3m
+	"$(KUBECTL)" -n "$(HELM_TEST_NAMESPACE)" rollout status deployment/hafen-controller-manager --timeout 120s
+	"$(KUBECTL)" -n "$(HELM_TEST_NAMESPACE)" rollout status deployment/hafen-router --timeout 120s
+	"$(KUBECTL)" create namespace "$(HELM_TEST_MODEL_NAMESPACE)" --dry-run=client -o yaml | "$(KUBECTL)" apply -f -
+	sed 's|image: hafen-mock:dev|image: $(MOCK_IMG)|' config/samples/serving_v1alpha1_modeldeployment_mock.yaml | \
+		"$(KUBECTL)" -n "$(HELM_TEST_MODEL_NAMESPACE)" apply -f -
+	"$(KUBECTL)" -n "$(HELM_TEST_MODEL_NAMESPACE)" wait modeldeployment/mock --for=condition=Ready --timeout 180s
+	@# curl retries refused connections and 5xx answers, which cover the
+	@# moment between the model turning Ready and the router seeing it.
+	"$(KUBECTL)" -n "$(HELM_TEST_MODEL_NAMESPACE)" delete pod chat-completion --ignore-not-found
+	"$(KUBECTL)" -n "$(HELM_TEST_MODEL_NAMESPACE)" run chat-completion --image="$(E2E_CURL_LOCAL_IMAGE)" \
+		--image-pull-policy=Never --restart=Never --command -- \
+		curl -sS --fail-with-body --max-time 30 --retry 10 --retry-connrefused --retry-all-errors \
+		-H 'Content-Type: application/json' \
+		-d '{"model":"mock","messages":[{"role":"user","content":"hello"}]}' \
+		"http://hafen-router.$(HELM_TEST_NAMESPACE).svc/v1/chat/completions"
+	"$(KUBECTL)" -n "$(HELM_TEST_MODEL_NAMESPACE)" wait pod/chat-completion \
+		--for=jsonpath='{.status.phase}'=Succeeded --timeout 120s || { \
+		"$(KUBECTL)" -n "$(HELM_TEST_MODEL_NAMESPACE)" logs chat-completion; exit 1; }
+	"$(KUBECTL)" -n "$(HELM_TEST_MODEL_NAMESPACE)" logs chat-completion | grep -q '"choices"'
+	"$(KUBECTL)" -n "$(HELM_TEST_MODEL_NAMESPACE)" delete modeldeployment mock --wait --timeout 120s
+	"$(HELM)" uninstall hafen --namespace "$(HELM_TEST_NAMESPACE)" --wait --timeout 2m
+
 ##@ Dependencies
 
 ## Location to install dependencies to
@@ -337,6 +426,7 @@ GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
 CHAINSAW ?= $(LOCALBIN)/chainsaw
 KIND ?= $(LOCALBIN)/kind
+HELM ?= $(LOCALBIN)/helm
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
@@ -357,6 +447,7 @@ CRD_REF_DOCS_VERSION ?= v0.3.0
 CHAINSAW_VERSION ?= v0.2.15
 # KIND_VERSION must match the node image digest in KIND_NODE_IMAGE.
 KIND_VERSION ?= v0.33.0
+HELM_VERSION ?= v4.3.2
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -389,6 +480,11 @@ $(CRD_REF_DOCS): $(LOCALBIN)
 kind: $(KIND) ## Download kind locally if necessary.
 $(KIND): $(LOCALBIN)
 	$(call go-install-tool,$(KIND),sigs.k8s.io/kind,$(KIND_VERSION))
+
+.PHONY: helm
+helm: $(HELM) ## Download helm locally if necessary.
+$(HELM): $(LOCALBIN)
+	$(call go-install-tool,$(HELM),helm.sh/helm/v4/cmd/helm,$(HELM_VERSION))
 
 .PHONY: chainsaw
 chainsaw: $(CHAINSAW) ## Download chainsaw locally if necessary.

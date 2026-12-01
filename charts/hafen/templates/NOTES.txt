@@ -1,0 +1,15 @@
+Hafen {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+The OpenAI-compatible endpoint for every ModelDeployment is:
+
+  http://{{ include "hafen.router.fullname" . }}.{{ .Release.Namespace }}.svc{{ if ne (int .Values.router.service.port) 80 }}:{{ .Values.router.service.port }}{{ end }}/v1
+
+Try it from your machine:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "hafen.router.fullname" . }} 8080:{{ .Values.router.service.port }}
+  curl http://localhost:8080/v1/models
+
+Watch your models and their scaling decisions:
+
+  kubectl get modeldeployments -A
+  kubectl get events -A --field-selector involvedObject.kind=ModelDeployment -w
