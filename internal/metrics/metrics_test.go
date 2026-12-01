@@ -17,6 +17,8 @@ limitations under the License.
 package metrics
 
 import (
+	"math"
+	"slices"
 	"testing"
 )
 
@@ -272,6 +274,45 @@ build_info{version="1"} 1
 			v, ok = s.Requests(VLLMNames(), nil)
 			if v != tt.wantReqs.value || ok != tt.wantReqs.found {
 				t.Errorf("Requests = %v, %v; want %+v", v, ok, tt.wantReqs)
+			}
+		})
+	}
+}
+
+func TestBuckets(t *testing.T) {
+	const twoEngines = `# TYPE ttft histogram
+ttft_bucket{engine="0",model="a",le="0.1"} 2
+ttft_bucket{engine="0",model="a",le="0.5"} 5
+ttft_bucket{engine="0",model="a",le="+Inf"} 6
+ttft_count{engine="0",model="a"} 6
+ttft_sum{engine="0",model="a"} 1.5
+ttft_bucket{engine="1",model="a",le="0.1"} 1
+ttft_bucket{engine="1",model="a",le="0.5"} 1
+ttft_bucket{engine="1",model="a",le="+Inf"} 3
+ttft_count{engine="1",model="a"} 3
+ttft_sum{engine="1",model="a"} 4
+ttft_bucket{engine="0",model="b",le="0.1"} 9
+ttft_bucket{engine="0",model="b",le="0.5"} 9
+ttft_bucket{engine="0",model="b",le="+Inf"} 9
+ttft_count{engine="0",model="b"} 9
+ttft_sum{engine="0",model="b"} 0.2
+`
+	want := []Bucket{{UpperBound: 0.1, Count: 3}, {UpperBound: 0.5, Count: 6}, {UpperBound: math.Inf(1), Count: 9}}
+	for _, contentType := range []string{"", contentTypeOpenMetrics + "; version=1.0.0"} {
+		t.Run("content type "+contentType, func(t *testing.T) {
+			s, err := Parse([]byte(twoEngines), contentType)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			got, found := s.Buckets("ttft", Filter{"model": "a"})
+			if !found || !slices.Equal(got, want) {
+				t.Errorf("Buckets() = %v, %v, want %v, true", got, found, want)
+			}
+			if _, found := s.Buckets("ttft", Filter{"model": "c"}); found {
+				t.Error("Buckets() found a series for a model with none")
+			}
+			if _, found := s.Buckets("missing", nil); found {
+				t.Error("Buckets() found a missing histogram")
 			}
 		})
 	}

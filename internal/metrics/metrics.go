@@ -19,7 +19,10 @@ limitations under the License.
 package metrics
 
 import (
+	"cmp"
 	"math"
+	"slices"
+	"strconv"
 
 	dto "github.com/prometheus/client_model/go"
 )
@@ -70,7 +73,16 @@ type series struct {
 	value  float64
 }
 
-// Sample is one parsed scrape. Only gauge, counter and untyped series are kept.
+// bucketSuffix and labelLe name the cumulative bucket series of a histogram
+// in the text format.
+const (
+	bucketSuffix = "_bucket"
+	labelLe      = "le"
+)
+
+// Sample is one parsed scrape. Gauge, counter and untyped series are kept,
+// and each histogram as its <name>_bucket series with an "le" label, the way
+// the text format writes them. Summaries are dropped.
 type Sample struct {
 	series map[string][]series
 }
@@ -79,6 +91,10 @@ func newSample(families map[string]*dto.MetricFamily) Sample {
 	s := Sample{series: make(map[string][]series, len(families))}
 	for name, mf := range families {
 		for _, m := range mf.GetMetric() {
+			if m.Histogram != nil {
+				s.addHistogram(name, m)
+				continue
+			}
 			var v float64
 			switch {
 			case m.Gauge != nil:
@@ -98,6 +114,28 @@ func newSample(families map[string]*dto.MetricFamily) Sample {
 		}
 	}
 	return s
+}
+
+// addHistogram stores the buckets of one histogram series. The protobuf form
+// leaves out the +Inf bucket, which holds the sample count.
+func (s Sample) addHistogram(name string, m *dto.Metric) {
+	h := m.GetHistogram()
+	bucket := func(le, count float64) {
+		labels := make(map[string]string, len(m.GetLabel())+1)
+		for _, lp := range m.GetLabel() {
+			labels[lp.GetName()] = lp.GetValue()
+		}
+		labels[labelLe] = strconv.FormatFloat(le, 'g', -1, 64)
+		s.series[name+bucketSuffix] = append(s.series[name+bucketSuffix], series{labels: labels, value: count})
+	}
+	hasInf := false
+	for _, b := range h.GetBucket() {
+		bucket(b.GetUpperBound(), float64(b.GetCumulativeCount()))
+		hasInf = hasInf || math.IsInf(b.GetUpperBound(), 1)
+	}
+	if !hasInf {
+		bucket(math.Inf(1), float64(h.GetSampleCount()))
+	}
 }
 
 // values returns the finite values of name that match f. NaN and infinite
@@ -179,4 +217,38 @@ func (s Sample) KVCachePercent(n Names, f Filter) (int32, bool) {
 		return 0, false
 	}
 	return int32(math.Round(min(max(v, 0), 1) * 100)), true
+}
+
+// Bucket is one cumulative histogram bucket.
+type Bucket struct {
+	// UpperBound is the bucket's "le" label. The last bucket is +Inf.
+	UpperBound float64
+	// Count is the number of observations less than or equal to UpperBound.
+	Count float64
+}
+
+// Buckets returns the cumulative buckets of histogram name, summed per upper
+// bound over the matching series and sorted by upper bound. found is false
+// when no series matches. Series with an unparsable "le" label are skipped.
+func (s Sample) Buckets(name string, f Filter) (buckets []Bucket, found bool) {
+	byLe := map[float64]float64{}
+	for _, sr := range s.series[name+bucketSuffix] {
+		if !matches(sr.labels, f) || math.IsNaN(sr.value) || math.IsInf(sr.value, 0) {
+			continue
+		}
+		le, err := strconv.ParseFloat(sr.labels[labelLe], 64)
+		if err != nil || math.IsNaN(le) {
+			continue
+		}
+		byLe[le] += sr.value
+	}
+	if len(byLe) == 0 {
+		return nil, false
+	}
+	buckets = make([]Bucket, 0, len(byLe))
+	for le, count := range byLe {
+		buckets = append(buckets, Bucket{UpperBound: le, Count: count})
+	}
+	slices.SortFunc(buckets, func(a, b Bucket) int { return cmp.Compare(a.UpperBound, b.UpperBound) })
+	return buckets, true
 }

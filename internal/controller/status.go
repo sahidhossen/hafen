@@ -31,12 +31,16 @@ import (
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 	"github.com/sahidhossen/hafen/internal/phase"
+	"github.com/sahidhossen/hafen/internal/rollout"
 )
 
 const (
 	conditionReady       = "Ready"
 	conditionProgressing = "Progressing"
 	conditionDegraded    = "Degraded"
+	// conditionCanaryHealthy reports the last canary check, or the decision
+	// on the canary in place: false names the limit that rolled it back.
+	conditionCanaryHealthy = "CanaryHealthy"
 
 	reasonReplicasReady      = "ReplicasReady"
 	reasonReplicasNotReady   = "ReplicasNotReady"
@@ -48,6 +52,7 @@ const (
 	reasonCacheResizeFailed  = "CacheResizeFailed"
 
 	reasonColdStartTimeoutExceeded = "ColdStartTimeoutExceeded"
+	reasonAnalysisPending          = "AnalysisPending"
 )
 
 // observed collects what the reconcile steps saw, so the status can be
@@ -65,6 +70,12 @@ type observed struct {
 	// scaling is the outcome of this reconcile's scaling tick, nil when no
 	// tick ran.
 	scaling *servingv1alpha1.ScalingStatus
+	// analysis is the canary analysis state after this reconcile's check,
+	// nil when no check ran.
+	analysis *servingv1alpha1.AnalysisStatus
+	// analysisRequeue is how long until the next canary check, 0 when no
+	// canary is under analysis.
+	analysisRequeue time.Duration
 }
 
 // computeStatus returns the status md should have and, when the phase can
@@ -115,7 +126,7 @@ func (r *ModelDeploymentReconciler) computeStatus(
 	}
 
 	switch {
-	case !canaryEnabled(md):
+	case !canaryActive(md):
 		st.Canary = nil
 	case obs.canary != nil:
 		st.Canary = new(versionStatus(obs.canary))
@@ -125,6 +136,18 @@ func (r *ModelDeploymentReconciler) computeStatus(
 		st.Canary.ReadyReplicas = 0
 	}
 	st.Traffic = trafficSplit(md, st.Canary)
+	switch {
+	case !canaryActive(md):
+		st.Analysis = nil
+	case obs.analysis != nil:
+		st.Analysis = obs.analysis
+	}
+	if c, ok := canaryCondition(md, st.Analysis); ok {
+		setCondition(&st.Conditions, c, gen, now)
+	} else {
+		meta.RemoveStatusCondition(&st.Conditions, conditionCanaryHealthy)
+	}
+	lr := decidedRollout(md)
 
 	// Progressing turns true whenever the Deployment changes and stays true
 	// until every pod is ready, so its transition time is when the current
@@ -137,6 +160,7 @@ func (r *ModelDeploymentReconciler) computeStatus(
 	res := phase.Compute(phase.Input{
 		Ready:            meta.IsStatusConditionTrue(st.Conditions, conditionReady),
 		Canary:           st.Canary != nil,
+		RolledBack:       lr != nil && lr.Result == servingv1alpha1.RolloutRolledBack,
 		Failure:          obs.cacheResizeFailure != "" || (reconcileErr != nil && !isTransient(reconcileErr)),
 		Pods:             st.Stable.Replicas,
 		DesiredPods:      desired,
@@ -155,6 +179,34 @@ func (r *ModelDeploymentReconciler) computeStatus(
 		}, gen, now)
 	}
 	return st, res.Requeue
+}
+
+// canaryCondition returns the CanaryHealthy condition for the canary in the
+// spec, or false when there is none.
+func canaryCondition(md *servingv1alpha1.ModelDeployment, a *servingv1alpha1.AnalysisStatus) (metav1.Condition, bool) {
+	if !canaryEnabled(md) {
+		return metav1.Condition{}, false
+	}
+	c := metav1.Condition{
+		Type: conditionCanaryHealthy, Status: metav1.ConditionUnknown,
+		Reason: reasonAnalysisPending, Message: "Canary not checked yet",
+	}
+	if lr := decidedRollout(md); lr != nil {
+		c.Status = metav1.ConditionFalse
+		if lr.Result == servingv1alpha1.RolloutPromoted {
+			c.Status = metav1.ConditionTrue
+		}
+		c.Reason, c.Message = lr.Reason, fmt.Sprintf("%s %s: %s", lr.Version, lr.Result, lr.Message)
+		return c, true
+	}
+	if a == nil || a.Reason == "" {
+		return c, true
+	}
+	c.Reason, c.Message = a.Reason, a.Message
+	if a.Reason == string(rollout.ReasonHealthy) {
+		c.Status = metav1.ConditionTrue
+	}
+	return c, true
 }
 
 // isTransient reports whether err is likely to clear on its own when the

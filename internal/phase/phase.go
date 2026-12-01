@@ -31,6 +31,9 @@ type Input struct {
 	Ready bool
 	// Canary is true while a canary version exists next to the stable one.
 	Canary bool
+	// RolledBack is true while the canary spec in place is the one that was
+	// last rolled back.
+	RolledBack bool
 	// Failure is true when the last reconcile hit an error that retrying
 	// will not fix, such as a weight cache that cannot grow.
 	Failure bool
@@ -59,7 +62,8 @@ type Result struct {
 }
 
 // Compute returns the phase for in. A version that serves is RollingOut
-// while a canary exists, Scaling while its pod count differs from the desired
+// while a canary exists, RolledBack while the rolled back canary spec is in
+// place, Scaling while its pod count differs from the desired
 // count and Ready otherwise, even when the reconcile has problems; those show
 // in the conditions instead. A stable version that is not serving yet keeps
 // its own phase during a rollout, since that is what needs attention.
@@ -67,6 +71,9 @@ func Compute(in Input) Result {
 	if in.Ready {
 		if in.Canary {
 			return Result{Phase: servingv1alpha1.PhaseRollingOut}
+		}
+		if in.RolledBack {
+			return Result{Phase: servingv1alpha1.PhaseRolledBack}
 		}
 		if in.Pods != in.DesiredPods {
 			return Result{Phase: servingv1alpha1.PhaseScaling}

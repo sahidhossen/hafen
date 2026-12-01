@@ -33,11 +33,17 @@ import (
 )
 
 func (r *ModelDeploymentReconciler) reconcileStable(ctx context.Context, md *servingv1alpha1.ModelDeployment, obs *observed) error {
-	profile, err := hafenruntime.ForStable(md)
+	model := stableModel(md)
+	serving := md
+	if model != md.Spec.Model {
+		serving = md.DeepCopy()
+		serving.Spec.Model = model
+	}
+	profile, err := hafenruntime.ForStable(serving)
 	if err != nil {
 		return fmt.Errorf("build stable runtime profile for %s/%s: %w", md.Namespace, md.Name, err)
 	}
-	dep, err := r.reconcileDeployment(ctx, md, md.Spec.Model, versionStable, profile,
+	dep, err := r.reconcileDeployment(ctx, md, model, versionStable, profile,
 		func(dep *appsv1.Deployment) int32 { return desiredReplicas(md, dep) })
 	if err != nil {
 		return err

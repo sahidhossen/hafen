@@ -201,18 +201,20 @@ func main() {
 		setupLog.Error(err, "Invalid router selector", "router-selector", routerSelector)
 		os.Exit(1)
 	}
+	router := &controller.Router{
+		Reader:    mgr.GetClient(),
+		Namespace: routerNamespace,
+		Selector:  routerPods,
+		Port:      routerMetricsPort,
+	}
 	if err := (&controller.ModelDeploymentReconciler{
 		Client:         mgr.GetClient(),
 		Scheme:         mgr.GetScheme(),
 		Recorder:       mgr.GetEventRecorder("modeldeployment-controller"),
 		RouterEndpoint: routerEndpoint,
 		ScaleDownDelay: scaleDownDelay,
-		Pending: &controller.RouterPending{
-			Reader:    mgr.GetClient(),
-			Namespace: routerNamespace,
-			Selector:  routerPods,
-			Port:      routerMetricsPort,
-		},
+		Pending:        router,
+		RouterMetrics:  router,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "modeldeployment")
 		os.Exit(1)

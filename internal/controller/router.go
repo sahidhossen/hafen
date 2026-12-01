@@ -41,10 +41,24 @@ const (
 	DefaultRouterMetricsPort = 9090
 )
 
-// RouterPending reads the requests the router holds for a ModelDeployment by
-// scraping every ready router pod and summing hafen_router_pending_requests.
-// Each router replica holds its own requests, so only the sum is the demand.
-type RouterPending struct {
+// errRouterNotReady marks a router pod that exists but was not scraped
+// because it is not ready.
+var errRouterNotReady = errors.New("router pod not ready")
+
+// RouterMetricsSource scrapes the router pods, whose per-version request,
+// error and time to first token series measure a canary.
+type RouterMetricsSource interface {
+	// ScrapeRouters scrapes every ready router pod. Each result names its
+	// pod in Target.Name. A failed pod is reported in its result, not in the
+	// error, which only means no ready router pod could be listed. A router
+	// pod that exists but is not ready gets a result with errRouterNotReady,
+	// so callers can tell it from a pod that is gone.
+	ScrapeRouters(ctx context.Context) ([]metrics.Result, error)
+}
+
+// Router scrapes every ready router pod. Each router replica counts its own
+// requests, so only the sum over the replicas is the whole picture.
+type Router struct {
 	// Reader lists the router pods.
 	Reader client.Reader
 	// Namespace holds the router pods.
@@ -57,23 +71,26 @@ type RouterPending struct {
 	Metrics MetricsSource
 }
 
-var _ PendingSource = (*RouterPending)(nil)
+var (
+	_ PendingSource       = (*Router)(nil)
+	_ RouterMetricsSource = (*Router)(nil)
+)
 
-// Pending implements PendingSource. When some router pods fail to scrape it
-// returns the sum over the pods that answered together with their errors, so
-// a caller can still act on the demand it did see.
-func (p *RouterPending) Pending(ctx context.Context, md types.NamespacedName) (int64, error) {
+// ScrapeRouters implements RouterMetricsSource.
+func (p *Router) ScrapeRouters(ctx context.Context) ([]metrics.Result, error) {
 	pods := &corev1.PodList{}
 	if err := p.Reader.List(ctx, pods, client.InNamespace(p.Namespace),
 		client.MatchingLabelsSelector{Selector: p.Selector}); err != nil {
-		return 0, fmt.Errorf("list router pods in %s: %w", p.Namespace, err)
+		return nil, fmt.Errorf("list router pods in %s: %w", p.Namespace, err)
 	}
 	var targets []metrics.Target
+	var notReady []metrics.Result
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		// A router pod that is not ready receives no traffic, so it holds
 		// no requests.
 		if !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodRunning || pod.Status.PodIP == "" || !podReady(pod) {
+			notReady = append(notReady, metrics.Result{Target: metrics.Target{Name: pod.Name}, Err: errRouterNotReady})
 			continue
 		}
 		targets = append(targets, metrics.Target{
@@ -82,13 +99,25 @@ func (p *RouterPending) Pending(ctx context.Context, md types.NamespacedName) (i
 		})
 	}
 	if len(targets) == 0 {
-		return 0, fmt.Errorf("no ready router pods match %s in %s", p.Selector, p.Namespace)
+		return nil, fmt.Errorf("no ready router pods match %s in %s", p.Selector, p.Namespace)
 	}
 	source := p.Metrics
 	if source == nil {
 		source = defaultMetricsSource
 	}
-	return sumPending(source.ScrapeAll(ctx, targets, scrapeConcurrency), md)
+	return append(source.ScrapeAll(ctx, targets, scrapeConcurrency), notReady...), nil
+}
+
+// Pending implements PendingSource by summing hafen_router_pending_requests
+// over the router pods. When some router pods fail to scrape it returns the
+// sum over the pods that answered together with their errors, so a caller can
+// still act on the demand it did see.
+func (p *Router) Pending(ctx context.Context, md types.NamespacedName) (int64, error) {
+	results, err := p.ScrapeRouters(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return sumPending(results, md)
 }
 
 // sumPending adds the pending requests of md over the scraped router pods
@@ -97,7 +126,12 @@ func sumPending(results []metrics.Result, md types.NamespacedName) (int64, error
 	filter := metrics.Filter{"namespace": md.Namespace, "model": md.Name}
 	var total float64
 	var errs []error
+	scraped := 0
 	for _, res := range results {
+		if errors.Is(res.Err, errRouterNotReady) {
+			continue
+		}
+		scraped++
 		if res.Err != nil {
 			errs = append(errs, fmt.Errorf("router pod %s: %w", res.Target.Name, res.Err))
 			continue
@@ -108,7 +142,7 @@ func sumPending(results []metrics.Result, md types.NamespacedName) (int64, error
 		total += v
 	}
 	if len(errs) > 0 {
-		return int64(total), fmt.Errorf("scrape %d of %d router pods failed: %w", len(errs), len(results), errors.Join(errs...))
+		return int64(total), fmt.Errorf("scrape %d of %d router pods failed: %w", len(errs), scraped, errors.Join(errs...))
 	}
 	return int64(total), nil
 }

@@ -54,6 +54,10 @@ type ModelDeploymentReconciler struct {
 	// zero, since nothing could scale the model back up; only tests leave it
 	// nil.
 	Pending PendingSource
+	// RouterMetrics scrapes the router pods for the canary analysis. Nil
+	// leaves the analysis with pod health only, so a canary can be rolled
+	// back but never promoted; only tests leave it nil.
+	RouterMetrics RouterMetricsSource
 	// ScaleInterval is how often a ModelDeployment whose replica count can
 	// change is revisited. Zero means DefaultScaleInterval.
 	ScaleInterval time.Duration
@@ -66,7 +70,9 @@ type ModelDeploymentReconciler struct {
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
 
-	counters requestCounters
+	counters  requestCounters
+	baselines routerBaselines
+	rollouts  rolloutMemory
 }
 
 // The reconciler never writes a ModelDeployment's spec or metadata, only its
@@ -88,6 +94,8 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if err := r.Get(ctx, req.NamespacedName, md); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.counters.forget(req.NamespacedName)
+			r.baselines.forget(req.NamespacedName)
+			r.rollouts.forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("get modeldeployment %s: %w", req.NamespacedName, err)
@@ -95,6 +103,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if !md.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
 	}
+	r.rollouts.restore(md)
 
 	obs := &observed{}
 	stepErr := r.reconcileWorkload(ctx, md, obs)
@@ -120,6 +129,9 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if tick := r.nextScaleTick(obs.scaling); scalingEnabled(md) && (requeue <= 0 || requeue > tick) {
 		requeue = tick
 	}
+	if d := obs.analysisRequeue; d > 0 && (requeue <= 0 || requeue > d) {
+		requeue = d
+	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
@@ -128,6 +140,7 @@ func (r *ModelDeploymentReconciler) reconcileWorkload(
 ) error {
 	for _, step := range []func(context.Context, *servingv1alpha1.ModelDeployment, *observed) error{
 		r.reconcileWeightCache,
+		r.analyzeCanary,
 		r.reconcileStable,
 		r.reconcileCanary,
 	} {

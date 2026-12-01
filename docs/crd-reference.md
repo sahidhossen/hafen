@@ -32,6 +32,50 @@ _Appears in:_
 | `promoteAfter` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | promoteAfter is how long the canary must stay healthy before it is promoted. | 10m | Optional: \{\} <br /> |
 
 
+#### AnalysisStatus
+
+
+
+AnalysisStatus is the state of the running canary analysis. It lives in
+the status so it survives operator restarts.
+
+
+
+_Appears in:_
+- [ModelDeploymentStatus](#modeldeploymentstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `canaryHash` _string_ | canaryHash identifies the canary model under analysis. A different<br />model starts a new analysis; a weight change does not. |  | Optional: \{\} <br /> |
+| `lastCheck` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastCheck is when the canary was last checked. |  | Optional: \{\} <br /> |
+| `notReadySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | notReadySince is since when canary pods have not all been ready. |  | Optional: \{\} <br /> |
+| `healthyFor` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | healthyFor is how long the canary has been healthy in a row. |  | Optional: \{\} <br /> |
+| `consecutiveHealthy` _integer_ | consecutiveHealthy is the number of healthy checks in a row. |  | Optional: \{\} <br /> |
+| `window` _[AnalysisWindow](#analysiswindow)_ | window is the canary traffic not judged yet. |  | Optional: \{\} <br /> |
+| `verdict` _string_ | verdict is the outcome of the last check: Continue, Promote or Rollback. |  | Optional: \{\} <br /> |
+| `reason` _string_ | reason is the rule that decided the last check, for example Healthy,<br />InsufficientTraffic or TTFTExceeded. |  | Optional: \{\} <br /> |
+| `message` _string_ | message explains the last check with the numbers behind it. |  | Optional: \{\} <br /> |
+
+
+#### AnalysisWindow
+
+
+
+AnalysisWindow is canary traffic gathered over checks but not judged yet,
+because it holds too few requests.
+
+
+
+_Appears in:_
+- [AnalysisStatus](#analysisstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `requests` _integer_ | requests is the number of canary requests in the window. |  | Optional: \{\} <br /> |
+| `errors` _integer_ | errors is the number of failed canary requests in the window. |  | Optional: \{\} <br /> |
+| `ttft` _[HistogramBucket](#histogrambucket) array_ | ttft is the time to first token histogram of the window. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
+
+
 #### CacheAccessMode
 
 _Underlying type:_ _string_
@@ -107,6 +151,23 @@ _Appears in:_
 | `queueDepthMetric` _string_ | queueDepthMetric is the Prometheus metric that reports waiting requests<br />per pod. When unset it is vllm:num_requests_waiting for vllm; a custom<br />runtime without it cannot be scaled on queue depth. |  | MaxLength: 256 <br />Pattern: `^[a-zA-Z_:][a-zA-Z0-9_:]*$` <br />Optional: \{\} <br /> |
 
 
+#### HistogramBucket
+
+
+
+HistogramBucket is one cumulative histogram bucket.
+
+
+
+_Appears in:_
+- [AnalysisWindow](#analysiswindow)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `le` _string_ | le is the bucket's upper bound in seconds, written like the Prometheus<br />"le" label, so the last bucket is +Inf. |  | MaxLength: 32 <br />Required: \{\} <br /> |
+| `count` _integer_ | count is the number of observations less than or equal to le. |  | Required: \{\} <br /> |
+
+
 #### LastRolloutStatus
 
 
@@ -120,9 +181,15 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `version` _string_ | version is the canary model source that was rolled out. |  | Optional: \{\} <br /> |
+| `version` _string_ | version is the canary model version that was rolled out, as<br /><repository>@<revision>. |  | Optional: \{\} <br /> |
 | `result` _[RolloutResult](#rolloutresult)_ | result is Promoted or RolledBack. |  | Enum: [Promoted RolledBack] <br />Optional: \{\} <br /> |
 | `reason` _string_ | reason explains the result, for example which limit was breached. |  | Optional: \{\} <br /> |
+| `message` _string_ | message explains the result with the numbers behind it. |  | Optional: \{\} <br /> |
+| `canaryHash` _string_ | canaryHash identifies the model of the rollout.canary spec that was<br />decided. While rollout.canary still has this hash, the canary is not<br />started again. The weight is not part of it, so changing the weight<br />never restarts or undoes a decided rollout. |  | Optional: \{\} <br /> |
+| `promotedSource` _string_ | promotedSource and promotedRevision are the model of the last<br />promotion. It keeps serving as the stable version for as long as<br />spec.model equals replacedSource and replacedRevision, whether or not<br />rollout.canary is still set. A later rollback carries them over. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `promotedRevision` _string_ | promotedRevision is the revision of promotedSource. |  | MaxLength: 128 <br />Optional: \{\} <br /> |
+| `replacedSource` _string_ | replacedSource and replacedRevision are spec.model at the time of the<br />last promotion. Once spec.model differs from them, the promotion is<br />history and the stable version follows spec.model again. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `replacedRevision` _string_ | replacedRevision is the revision of replacedSource. |  | MaxLength: 128 <br />Optional: \{\} <br /> |
 | `time` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | time is when the rollout finished. |  | Optional: \{\} <br /> |
 
 
@@ -191,6 +258,7 @@ _Appears in:_
 | `canary` _[VersionStatus](#versionstatus)_ | canary reports the pods of the canary version, when a rollout is running. |  | Optional: \{\} <br /> |
 | `traffic` _[TrafficStatus](#trafficstatus)_ | traffic is the current split between stable and canary. |  | Optional: \{\} <br /> |
 | `lastRollout` _[LastRolloutStatus](#lastrolloutstatus)_ | lastRollout records the outcome of the most recent rollout. |  | Optional: \{\} <br /> |
+| `analysis` _[AnalysisStatus](#analysisstatus)_ | analysis is the state of the canary analysis while a canary runs. |  | Optional: \{\} <br /> |
 | `scaling` _[ScalingStatus](#scalingstatus)_ | scaling is the autoscaler's last decision and the state it keeps<br />between ticks. It is set while the replica count can change, that is<br />while minReplicas is 0 or below maxReplicas. |  | Optional: \{\} <br /> |
 
 

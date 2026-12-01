@@ -78,6 +78,16 @@ func TestCompute(t *testing.T) {
 			want: Result{Phase: servingv1alpha1.PhaseRollingOut},
 		},
 		{
+			name: "rolled back canary next to a serving stable",
+			in:   Input{Ready: true, RolledBack: true, Pods: 1, DesiredPods: 2},
+			want: Result{Phase: servingv1alpha1.PhaseRolledBack},
+		},
+		{
+			name: "rolled back canary next to a loading stable",
+			in:   Input{RolledBack: true, Pods: 1, DesiredPods: 1},
+			want: Result{Phase: servingv1alpha1.PhaseLoading},
+		},
+		{
 			name: "canary next to a loading stable",
 			in:   Input{Canary: true, Pods: 1, DesiredPods: 1},
 			want: Result{Phase: servingv1alpha1.PhaseLoading},

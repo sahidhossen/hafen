@@ -346,7 +346,8 @@ type TrafficStatus struct {
 
 // LastRolloutStatus records the outcome of the most recent rollout.
 type LastRolloutStatus struct {
-	// version is the canary model source that was rolled out.
+	// version is the canary model version that was rolled out, as
+	// <repository>@<revision>.
 	// +optional
 	Version string `json:"version,omitempty"`
 
@@ -358,9 +359,118 @@ type LastRolloutStatus struct {
 	// +optional
 	Reason string `json:"reason,omitempty"`
 
+	// message explains the result with the numbers behind it.
+	// +optional
+	Message string `json:"message,omitempty"`
+
+	// canaryHash identifies the model of the rollout.canary spec that was
+	// decided. While rollout.canary still has this hash, the canary is not
+	// started again. The weight is not part of it, so changing the weight
+	// never restarts or undoes a decided rollout.
+	// +optional
+	CanaryHash string `json:"canaryHash,omitempty"`
+
+	// promotedSource and promotedRevision are the model of the last
+	// promotion. It keeps serving as the stable version for as long as
+	// spec.model equals replacedSource and replacedRevision, whether or not
+	// rollout.canary is still set. A later rollback carries them over.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	PromotedSource string `json:"promotedSource,omitempty"`
+
+	// promotedRevision is the revision of promotedSource.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	PromotedRevision string `json:"promotedRevision,omitempty"`
+
+	// replacedSource and replacedRevision are spec.model at the time of the
+	// last promotion. Once spec.model differs from them, the promotion is
+	// history and the stable version follows spec.model again.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	ReplacedSource string `json:"replacedSource,omitempty"`
+
+	// replacedRevision is the revision of replacedSource.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	ReplacedRevision string `json:"replacedRevision,omitempty"`
+
 	// time is when the rollout finished.
 	// +optional
 	Time metav1.Time `json:"time,omitzero"`
+}
+
+// HistogramBucket is one cumulative histogram bucket.
+type HistogramBucket struct {
+	// le is the bucket's upper bound in seconds, written like the Prometheus
+	// "le" label, so the last bucket is +Inf.
+	// +required
+	// +kubebuilder:validation:MaxLength=32
+	Le string `json:"le"`
+
+	// count is the number of observations less than or equal to le.
+	// +required
+	Count int64 `json:"count"`
+}
+
+// AnalysisWindow is canary traffic gathered over checks but not judged yet,
+// because it holds too few requests.
+type AnalysisWindow struct {
+	// requests is the number of canary requests in the window.
+	// +optional
+	Requests int64 `json:"requests,omitempty"`
+
+	// errors is the number of failed canary requests in the window.
+	// +optional
+	Errors int64 `json:"errors,omitempty"`
+
+	// ttft is the time to first token histogram of the window.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
+	TTFT []HistogramBucket `json:"ttft,omitempty"`
+}
+
+// AnalysisStatus is the state of the running canary analysis. It lives in
+// the status so it survives operator restarts.
+type AnalysisStatus struct {
+	// canaryHash identifies the canary model under analysis. A different
+	// model starts a new analysis; a weight change does not.
+	// +optional
+	CanaryHash string `json:"canaryHash,omitempty"`
+
+	// lastCheck is when the canary was last checked.
+	// +optional
+	LastCheck metav1.Time `json:"lastCheck,omitzero"`
+
+	// notReadySince is since when canary pods have not all been ready.
+	// +optional
+	NotReadySince metav1.Time `json:"notReadySince,omitzero"`
+
+	// healthyFor is how long the canary has been healthy in a row.
+	// +optional
+	HealthyFor metav1.Duration `json:"healthyFor,omitzero"`
+
+	// consecutiveHealthy is the number of healthy checks in a row.
+	// +optional
+	ConsecutiveHealthy int32 `json:"consecutiveHealthy,omitempty"`
+
+	// window is the canary traffic not judged yet.
+	// +optional
+	Window AnalysisWindow `json:"window,omitzero"`
+
+	// verdict is the outcome of the last check: Continue, Promote or Rollback.
+	// +optional
+	Verdict string `json:"verdict,omitempty"`
+
+	// reason is the rule that decided the last check, for example Healthy,
+	// InsufficientTraffic or TTFTExceeded.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+
+	// message explains the last check with the numbers behind it.
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // ScalingDecision is the outcome of one autoscaler tick.
@@ -435,6 +545,10 @@ type ModelDeploymentStatus struct {
 	// lastRollout records the outcome of the most recent rollout.
 	// +optional
 	LastRollout *LastRolloutStatus `json:"lastRollout,omitempty"`
+
+	// analysis is the state of the canary analysis while a canary runs.
+	// +optional
+	Analysis *AnalysisStatus `json:"analysis,omitempty"`
 
 	// scaling is the autoscaler's last decision and the state it keeps
 	// between ticks. It is set while the replica count can change, that is

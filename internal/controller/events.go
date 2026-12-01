@@ -41,6 +41,8 @@ const (
 	eventCanaryCreated     = "CanaryCreated"
 	eventCanaryReady       = "CanaryReady"
 	eventCanaryRemoved     = "CanaryRemoved"
+	eventPromoted          = "Promoted"
+	eventRolledBack        = "RolledBack"
 
 	actionCreate    = "Create"
 	actionUpdate    = "Update"

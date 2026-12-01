@@ -360,6 +360,86 @@ spec:
           status:
             description: status defines the observed state of ModelDeployment
             properties:
+              analysis:
+                description: analysis is the state of the canary analysis while a
+                  canary runs.
+                properties:
+                  canaryHash:
+                    description: |-
+                      canaryHash identifies the canary model under analysis. A different
+                      model starts a new analysis; a weight change does not.
+                    type: string
+                  consecutiveHealthy:
+                    description: consecutiveHealthy is the number of healthy checks
+                      in a row.
+                    format: int32
+                    type: integer
+                  healthyFor:
+                    description: healthyFor is how long the canary has been healthy
+                      in a row.
+                    type: string
+                  lastCheck:
+                    description: lastCheck is when the canary was last checked.
+                    format: date-time
+                    type: string
+                  message:
+                    description: message explains the last check with the numbers
+                      behind it.
+                    type: string
+                  notReadySince:
+                    description: notReadySince is since when canary pods have not
+                      all been ready.
+                    format: date-time
+                    type: string
+                  reason:
+                    description: |-
+                      reason is the rule that decided the last check, for example Healthy,
+                      InsufficientTraffic or TTFTExceeded.
+                    type: string
+                  verdict:
+                    description: 'verdict is the outcome of the last check: Continue,
+                      Promote or Rollback.'
+                    type: string
+                  window:
+                    description: window is the canary traffic not judged yet.
+                    properties:
+                      errors:
+                        description: errors is the number of failed canary requests
+                          in the window.
+                        format: int64
+                        type: integer
+                      requests:
+                        description: requests is the number of canary requests in
+                          the window.
+                        format: int64
+                        type: integer
+                      ttft:
+                        description: ttft is the time to first token histogram of
+                          the window.
+                        items:
+                          description: HistogramBucket is one cumulative histogram
+                            bucket.
+                          properties:
+                            count:
+                              description: count is the number of observations less
+                                than or equal to le.
+                              format: int64
+                              type: integer
+                            le:
+                              description: |-
+                                le is the bucket's upper bound in seconds, written like the Prometheus
+                                "le" label, so the last bucket is +Inf.
+                              maxLength: 32
+                              type: string
+                          required:
+                          - count
+                          - le
+                          type: object
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    type: object
+                type: object
               canary:
                 description: canary reports the pods of the canary version, when a
                   rollout is running.
@@ -447,9 +527,43 @@ spec:
               lastRollout:
                 description: lastRollout records the outcome of the most recent rollout.
                 properties:
+                  canaryHash:
+                    description: |-
+                      canaryHash identifies the model of the rollout.canary spec that was
+                      decided. While rollout.canary still has this hash, the canary is not
+                      started again. The weight is not part of it, so changing the weight
+                      never restarts or undoes a decided rollout.
+                    type: string
+                  message:
+                    description: message explains the result with the numbers behind
+                      it.
+                    type: string
+                  promotedRevision:
+                    description: promotedRevision is the revision of promotedSource.
+                    maxLength: 128
+                    type: string
+                  promotedSource:
+                    description: |-
+                      promotedSource and promotedRevision are the model of the last
+                      promotion. It keeps serving as the stable version for as long as
+                      spec.model equals replacedSource and replacedRevision, whether or not
+                      rollout.canary is still set. A later rollback carries them over.
+                    maxLength: 253
+                    type: string
                   reason:
                     description: reason explains the result, for example which limit
                       was breached.
+                    type: string
+                  replacedRevision:
+                    description: replacedRevision is the revision of replacedSource.
+                    maxLength: 128
+                    type: string
+                  replacedSource:
+                    description: |-
+                      replacedSource and replacedRevision are spec.model at the time of the
+                      last promotion. Once spec.model differs from them, the promotion is
+                      history and the stable version follows spec.model again.
+                    maxLength: 253
                     type: string
                   result:
                     description: result is Promoted or RolledBack.
@@ -462,8 +576,9 @@ spec:
                     format: date-time
                     type: string
                   version:
-                    description: version is the canary model source that was rolled
-                      out.
+                    description: |-
+                      version is the canary model version that was rolled out, as
+                      <repository>@<revision>.
                     type: string
                 type: object
               observedGeneration:

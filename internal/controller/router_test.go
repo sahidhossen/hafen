@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -114,7 +115,7 @@ func (f *routerScrapes) ScrapeAll(_ context.Context, targets []metrics.Target, _
 	return out
 }
 
-func TestRouterPendingListsReadyRouterPods(t *testing.T) {
+func TestRouterListsReadyRouterPods(t *testing.T) {
 	routerLabels := map[string]string{
 		"app.kubernetes.io/name": "hafen", "app.kubernetes.io/component": "router", labelManagedBy: appName,
 	}
@@ -147,7 +148,7 @@ func TestRouterPendingListsReadyRouterPods(t *testing.T) {
 		},
 		errs: map[string]error{},
 	}
-	src := &RouterPending{
+	src := &Router{
 		Reader:    c,
 		Namespace: DefaultRouterNamespace,
 		Selector:  labels.SelectorFromSet(labels.Set{"app.kubernetes.io/component": "router"}),
@@ -165,6 +166,20 @@ func TestRouterPendingListsReadyRouterPods(t *testing.T) {
 	}
 	if len(scrapes.asked) != 2 {
 		t.Errorf("scraped %v, want only the two ready router pods in hafen-system", scrapes.asked)
+	}
+
+	results, err := src.ScrapeRouters(t.Context())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var notReady []string
+	for _, res := range results {
+		if errors.Is(res.Err, errRouterNotReady) {
+			notReady = append(notReady, res.Target.Name)
+		}
+	}
+	if !reflect.DeepEqual(notReady, []string{"router-starting"}) {
+		t.Errorf("not ready router pods = %v, want [router-starting], so their baselines are kept", notReady)
 	}
 
 	empty := *src

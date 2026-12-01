@@ -32,9 +32,10 @@ import (
 )
 
 // reconcileCanary runs the canary Deployment and Service while
-// spec.rollout.canary is set and removes them once it is not.
+// spec.rollout.canary is set and undecided, and removes them once the canary
+// is gone from the spec, promoted or rolled back.
 func (r *ModelDeploymentReconciler) reconcileCanary(ctx context.Context, md *servingv1alpha1.ModelDeployment, obs *observed) error {
-	if !canaryEnabled(md) {
+	if !canaryActive(md) {
 		return r.removeCanary(ctx, md)
 	}
 	profile, err := hafenruntime.ForCanary(md)
@@ -106,9 +107,9 @@ func canaryEnabled(md *servingv1alpha1.ModelDeployment) bool {
 
 // trafficSplit returns the traffic split the router applies. The canary gets
 // its weight only once one of its pods is ready, so no request is sent to a
-// version that cannot answer.
+// version that cannot answer, and loses it at once when it is decided.
 func trafficSplit(md *servingv1alpha1.ModelDeployment, canary *servingv1alpha1.VersionStatus) servingv1alpha1.TrafficStatus {
-	if !canaryEnabled(md) || canary == nil || canary.ReadyReplicas < 1 {
+	if !canaryActive(md) || canary == nil || canary.ReadyReplicas < 1 {
 		return servingv1alpha1.TrafficStatus{StableWeight: 100}
 	}
 	weight := md.Spec.Rollout.Canary.Weight
