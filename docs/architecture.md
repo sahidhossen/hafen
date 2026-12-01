@@ -1,0 +1,146 @@
+# Architecture
+
+This page describes the planned design for Hafen v1. Hafen is pre-alpha and most of this design is not built yet. The [milestones](https://github.com/sahidhossen/hafen/milestones) track what exists today. The reasons behind each choice are recorded as [architecture decisions](adr/README.md).
+
+## Overview
+
+Hafen has two components and one custom resource:
+
+- **`ModelDeployment`**, a namespaced custom resource that describes one model: which runtime serves it, where its weights come from, how it scales and how new versions roll out.
+- **The operator**, a controller that turns each `ModelDeployment` into pods, Services and a weight cache, and decides how many replicas run and how traffic is split.
+- **The router**, a small reverse proxy that gives every model one OpenAI-compatible endpoint. It sends each request to the right model and version, and holds requests while a model scales up from zero.
+
+```mermaid
+flowchart TB
+    apps["Applications<br/>(one OpenAI-compatible URL)"] --> router
+    md["ModelDeployment"] --> op
+    router["Router<br/>routes by model, splits stable and canary,<br/>holds requests at zero"]
+    op["Operator<br/>creates workloads,<br/>decides scaling and rollout"]
+    router --> stable["Model server pods<br/>(stable)"]
+    router --> canary["Model server pods<br/>(canary)"]
+    op -- "manages" --> stable
+    op -- "manages" --> canary
+    stable -- "/metrics" --> op
+    canary -- "/metrics" --> op
+    router -- "pending requests" --> op
+    cache[("Weight cache<br/>(PersistentVolumeClaim)")] --> stable
+    cache --> canary
+    stable -. "optional" .-> prom["Prometheus + Grafana"]
+    canary -.-> prom
+```
+
+Hafen needs no service mesh, Gateway API implementation, KEDA or Prometheus adapter.
+
+## Request path
+
+1. An application sends an OpenAI-style request, for example `POST /v1/chat/completions`, to the router's Service.
+2. The router reads the `model` field and looks up the matching `ModelDeployment`.
+3. It picks the stable or canary version using the traffic weights in the resource's status.
+4. It forwards the request to a ready pod of that version, found through EndpointSlices. Streaming responses are passed through as they arrive.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant Router
+    participant Pod as Model server pod
+    App->>Router: POST /v1/chat/completions {"model": "support-bot"}
+    Router->>Router: find ModelDeployment, pick stable or canary by weight
+    Router->>Pod: forward request
+    Pod-->>Router: streamed tokens
+    Router-->>App: streamed tokens
+```
+
+The router watches `ModelDeployment` resources and EndpointSlices itself, so nothing pushes configuration to it. It runs with two replicas and keeps no state that needs sharing.
+
+## Control path
+
+The operator reconciles each `ModelDeployment`:
+
+1. It creates a weight cache PersistentVolumeClaim for the model, so new pods load weights from disk instead of downloading them again.
+2. It creates a Deployment and Service for the stable version and, during a rollout, for the canary version. Pod settings come from the runtime (image, arguments, port, health and metrics endpoints).
+3. On a regular interval it scrapes each pod's `/metrics` endpoint and the router's pending request count, decides the replica count, and runs the canary analysis.
+4. It writes the result to the resource's status: phase, replica counts per version, traffic weights, the endpoint URL, conditions and the last rollout result.
+5. It records a Kubernetes event for every scaling step and rollout decision, with the numbers behind it.
+
+The operator reads metrics directly from pods and the router. Prometheus is optional and only used for dashboards.
+
+## Autoscaling
+
+Hafen scales on how many requests are waiting, because that is what users feel. GPU or CPU usage is a poor signal for LLM serving.
+
+Each interval the operator computes the desired replica count:
+
+1. Divide the total waiting requests across pods by `scaling.targetQueueDepth`, rounding up.
+2. If any pod's KV cache usage is above `scaling.maxKvCacheUsage`, add one replica.
+3. Clamp the result between `minReplicas` and `maxReplicas`.
+
+When a model has no pods, requests held by the router count as demand, so a single pending request scales it to one replica.
+
+Scaling up happens immediately. Scaling down waits until demand has stayed lower for five minutes, then removes one pod at a time, so the cost of loading a model is not paid twice. With no traffic for `scaleToZeroAfter`, the model scales to zero.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant Router
+    participant Operator
+    participant Pod as New pod
+    App->>Router: request for a model at zero replicas
+    Router->>Router: hold request, report pending count
+    Operator->>Router: scrape pending requests
+    Operator->>Pod: scale Deployment to 1
+    Pod-->>Router: endpoint becomes ready
+    Router->>Pod: forward held request
+    Pod-->>App: response
+    Note over Router: if no pod is ready within coldStartTimeout,<br/>return 503 with Retry-After
+```
+
+## Canary rollout and rollback
+
+Setting `rollout.canary` starts a rollout. The new version gets a small share of traffic (`rollout.canary.weight`), and the operator checks its health every `rollout.analysis.interval`:
+
+- p95 time to first token against `maxP95TTFT`
+- error rate against `maxErrorRate`
+- canary pods ready and not crash looping
+
+```mermaid
+flowchart LR
+    start["Canary starts<br/>with its traffic share"] --> limits{"Within limits?"}
+    limits -- "no" --> rollback["Roll back<br/>canary to 0%, pods removed,<br/>event recorded"]
+    limits -- "yes" --> healthy{"Healthy for<br/>promoteAfter?"}
+    healthy -- "not yet" --> limits
+    healthy -- "yes" --> promote["Promote<br/>canary becomes stable"]
+```
+
+A single breach rolls the canary back, and the status shows `RolledBack` with the metric that failed. A rollback is never retried automatically; changing the canary spec starts a new rollout. On promotion the canary becomes the stable version at 100% of traffic and the old pods scale down.
+
+## Runtimes
+
+The operator needs three things from a model server: a serving port, a health endpoint and a Prometheus `/metrics` endpoint with a queue depth metric. Hafen ships two runtimes:
+
+- **`vllm`**, using the official vLLM images, including the CPU image for testing without a GPU.
+- **`custom`**, for any server that meets that contract. Hugging Face Text Embeddings Inference is the tested example.
+
+## Observability
+
+Every decision shows up as a metric, an event or a status field, so you can always answer "why did it scale?" or "why did it roll back?". The operator and router expose Prometheus metrics for time to first token, tokens per second, waiting requests, KV cache usage, desired and actual replicas, cold start time, error rate per version and estimated cost. Logs are structured JSON.
+
+## Planned code layout
+
+| Path | Contents |
+| --- | --- |
+| `api/v1alpha1/` | `ModelDeployment` Go types |
+| `cmd/operator/` | Operator entry point |
+| `cmd/router/` | Router entry point |
+| `cmd/loadtest/` | Load tester for OpenAI-compatible endpoints |
+| `internal/controller/` | Reconcile loop |
+| `internal/scaler/` | Scaling decisions, with no Kubernetes client |
+| `internal/rollout/` | Canary analysis, with no Kubernetes client |
+| `internal/router/` | Proxy, routing and cold start hold |
+| `internal/metrics/` | Scraping and parsing pod metrics |
+| `runtimes/mock/` | Fake vLLM server used in tests |
+| `examples/` | Sample `ModelDeployment` resources |
+| `charts/hafen/` | Helm chart and Grafana dashboard |
+| `config/` | Kustomize manifests |
+| `test/e2e/` | End-to-end tests on kind |
+
+Scaling and rollout logic lives in plain Go packages so it can be unit tested without a cluster.
