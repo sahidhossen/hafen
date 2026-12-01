@@ -95,7 +95,7 @@ Scaling needs one gauge that counts requests waiting in your server, per pod. Na
 
 If `queueDepthMetric` is unset, or the pod does not expose it, the operator reads it as 0 without an error. The model serves, but it never scales up.
 
-Hafen reads no other metric from a custom runtime, so it has no request counter or running-request count. Idle detection for `scaling.scaleToZeroAfter` sees traffic only through this gauge and the router's pending count. A server whose queue is always empty at scrape time can look idle while it serves requests.
+Hafen reads no other metric from a custom runtime. Idle detection for `scaling.scaleToZeroAfter` sees traffic through this gauge and through the router: its pending count, its per-model request counter and its in-flight request count. So a server whose queue is always empty at scrape time stays up while requests reach it through the router, including one long request that has not finished yet. Requests sent straight to the pod, around the router, are not seen.
 
 ## Optional
 

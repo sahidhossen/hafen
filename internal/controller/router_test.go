@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,6 +37,14 @@ const routerBody = `# TYPE hafen_router_pending_requests gauge
 hafen_router_pending_requests{namespace="default",model="chat"} %s
 hafen_router_pending_requests{namespace="default",model="other"} 7
 hafen_router_pending_requests{namespace="team",model="chat"} 9
+# TYPE hafen_router_requests_total counter
+hafen_router_requests_total{namespace="default",model="chat",version="stable",code="200"} 4
+hafen_router_requests_total{namespace="default",model="chat",version="stable",code="500"} 1
+hafen_router_requests_total{namespace="team",model="chat",version="stable",code="200"} 8
+# TYPE hafen_router_in_flight_requests gauge
+hafen_router_in_flight_requests{namespace="default",model="chat",version="stable"} 1
+hafen_router_in_flight_requests{namespace="default",model="chat",version="canary"} 1
+hafen_router_in_flight_requests{namespace="team",model="chat",version="stable"} 6
 `
 
 func routerSample(t *testing.T, chat string) metrics.Sample {
@@ -157,12 +166,18 @@ func TestRouterListsReadyRouterPods(t *testing.T) {
 	}
 	chat := types.NamespacedName{Namespace: "default", Name: "chat"}
 
-	got, err := src.Pending(t.Context(), chat)
+	got, err := src.Load(t.Context(), chat)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != 3 {
-		t.Errorf("pending = %d, want 3", got)
+	want := RouterLoad{
+		Pending:    3,
+		Requests:   map[string]map[string]float64{"router-a": {"stable": 5}, "router-b": {"stable": 5}},
+		InFlight:   4,
+		Unanswered: []string{"router-starting"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("load = %+v, want %+v", got, want)
 	}
 	if len(scrapes.asked) != 2 {
 		t.Errorf("scraped %v, want only the two ready router pods in hafen-system", scrapes.asked)
@@ -184,17 +199,20 @@ func TestRouterListsReadyRouterPods(t *testing.T) {
 
 	empty := *src
 	empty.Namespace = "router-gone"
-	if _, err := empty.Pending(t.Context(), chat); err == nil ||
+	if _, err := empty.Load(t.Context(), chat); err == nil ||
 		err.Error() != "no ready router pods match app.kubernetes.io/component=router in router-gone" {
 		t.Errorf("error without router pods = %v", err)
 	}
 
 	scrapes.errs["http://10.0.0.2:9090/metrics"] = errors.New("timeout")
-	got, err = src.Pending(t.Context(), chat)
+	got, err = src.Load(t.Context(), chat)
 	if err == nil {
 		t.Error("expected the failed router pod to be reported")
 	}
-	if got != 2 {
-		t.Errorf("pending on partial failure = %d, want 2", got)
+	if got.Pending != 2 || got.InFlight != 2 {
+		t.Errorf("pending, in flight on partial failure = %d, %v, want 2, 2", got.Pending, got.InFlight)
+	}
+	if _, ok := got.Requests["router-b"]; ok || !slices.Contains(got.Unanswered, "router-b") {
+		t.Errorf("failed router pod in load = %+v, want it unanswered", got)
 	}
 }

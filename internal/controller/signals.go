@@ -111,3 +111,40 @@ func buildSignals(scrapes []podScrape, n metrics.Names, f metrics.Filter, prev m
 	}
 	return out
 }
+
+// routerTraffic reports whether the router pods routed a request to the model
+// since prev, the request counters of the previous tick, and returns the
+// counters to compare the next tick against. A router pod with no previous
+// counters, new or first seen after an operator restart, only sets its
+// baseline. For a known pod a counter that rose, a lower counter above zero
+// (the router restarted) or a new series above zero is traffic; a series that
+// is gone, such as a finished canary, is not. A request in flight is traffic
+// too, since the counters only count finished requests. A pod that did not
+// answer keeps its old counters, and when no router pod could be read prev is
+// kept as it is.
+func routerTraffic(prev map[string]map[string]float64, load RouterLoad) (bool, map[string]map[string]float64) {
+	if len(load.Requests) == 0 && len(load.Unanswered) == 0 {
+		return load.InFlight > 0, prev
+	}
+	next := make(map[string]map[string]float64, len(load.Requests)+len(load.Unanswered))
+	for _, name := range load.Unanswered {
+		if p, ok := prev[name]; ok {
+			next[name] = p
+		}
+	}
+	seen := load.InFlight > 0
+	for name, cur := range load.Requests {
+		next[name] = cur
+		last, known := prev[name]
+		if !known {
+			continue
+		}
+		for version, total := range cur {
+			before, had := last[version]
+			if total > before || (had && total < before && total > 0) {
+				seen = true
+			}
+		}
+	}
+	return seen, next
+}

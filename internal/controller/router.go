@@ -108,22 +108,75 @@ func (p *Router) ScrapeRouters(ctx context.Context) ([]metrics.Result, error) {
 	return append(source.ScrapeAll(ctx, targets, scrapeConcurrency), notReady...), nil
 }
 
-// Pending implements PendingSource by summing hafen_router_pending_requests
-// over the router pods. When some router pods fail to scrape it returns the
-// sum over the pods that answered together with their errors, so a caller can
-// still act on the demand it did see.
-func (p *Router) Pending(ctx context.Context, md types.NamespacedName) (int64, error) {
+// Load implements PendingSource from one scrape of the router pods. When
+// some router pods fail to scrape it returns what the pods that answered
+// report together with their errors, so a caller can still act on the demand
+// it did see.
+func (p *Router) Load(ctx context.Context, md types.NamespacedName) (RouterLoad, error) {
 	results, err := p.ScrapeRouters(ctx)
 	if err != nil {
-		return 0, err
+		return RouterLoad{}, err
 	}
-	return sumPending(results, md)
+	load := RouterLoad{Requests: routerRequests(results, md), InFlight: sumInFlight(results, md)}
+	for _, res := range results {
+		if res.Err != nil {
+			load.Unanswered = append(load.Unanswered, res.Target.Name)
+		}
+	}
+	load.Pending, err = sumPending(results, md)
+	return load, err
+}
+
+// routerFilter selects the router series of md, of one version unless version
+// is empty.
+func routerFilter(md types.NamespacedName, version string) metrics.Filter {
+	f := metrics.Filter{"namespace": md.Namespace, "model": md.Name}
+	if version != "" {
+		f["version"] = version
+	}
+	return f
+}
+
+// routerRequests reads md's request counters from each router pod that
+// answered, keyed by pod name and then by model version. A router that has
+// not routed a request to a version has no series for it.
+func routerRequests(results []metrics.Result, md types.NamespacedName) map[string]map[string]float64 {
+	out := make(map[string]map[string]float64, len(results))
+	for _, res := range results {
+		if res.Err != nil {
+			continue
+		}
+		versions := map[string]float64{}
+		for _, v := range []string{router.VersionStable, router.VersionCanary} {
+			if total, ok := res.Sample.Sum(router.MetricRequestsTotal, routerFilter(md, v)); ok {
+				versions[v] = total
+			}
+		}
+		out[res.Target.Name] = versions
+	}
+	return out
+}
+
+// sumInFlight adds the requests to md that the router pods that answered are
+// proxying right now. The request counter rises only when a request ends, so
+// this is what shows a long request that is still running.
+func sumInFlight(results []metrics.Result, md types.NamespacedName) float64 {
+	filter := routerFilter(md, "")
+	var total float64
+	for _, res := range results {
+		if res.Err != nil {
+			continue
+		}
+		v, _ := res.Sample.Sum(router.MetricInFlightRequests, filter)
+		total += v
+	}
+	return total
 }
 
 // sumPending adds the pending requests of md over the scraped router pods
 // and joins the errors of the pods that failed.
 func sumPending(results []metrics.Result, md types.NamespacedName) (int64, error) {
-	filter := metrics.Filter{"namespace": md.Namespace, "model": md.Name}
+	filter := routerFilter(md, "")
 	var total float64
 	var errs []error
 	scraped := 0

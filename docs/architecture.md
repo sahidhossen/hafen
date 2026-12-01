@@ -76,7 +76,7 @@ Each interval the operator computes the desired replica count:
 
 When a model has no pods, requests held by the router count as demand, so a single pending request scales it to one replica.
 
-Scaling up happens immediately. Scaling down waits until demand has stayed lower for five minutes, then removes one pod at a time, so the cost of loading a model is not paid twice. With no traffic for `scaleToZeroAfter`, the model scales to zero.
+Scaling up happens immediately. Scaling down waits until demand has stayed lower for five minutes, then removes one pod at a time, so the cost of loading a model is not paid twice. With no traffic for `scaleToZeroAfter`, the model scales to zero. Traffic is any running or waiting request, a rising request counter on a vLLM pod, or a rising per-model request counter or a request in flight on a router pod, so a custom runtime that answers fast and never queues stays up while it serves.
 
 ```mermaid
 sequenceDiagram

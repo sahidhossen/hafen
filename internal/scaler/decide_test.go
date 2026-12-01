@@ -433,6 +433,21 @@ func TestScenarioScaleToZeroThenColdRequest(t *testing.T) {
 	})
 }
 
+// A custom runtime with no request counter that never queues reports traffic
+// only through the router, as TrafficSeen.
+func TestScenarioRoutedTrafficWithoutQueueKeepsPods(t *testing.T) {
+	p := with2(zeroPolicy, func(p *Policy) { p.ScaleToZeroAfter = time.Minute })
+	routed := with(ready(1), func(s *Signals) { s.TrafficSeen = true })
+	runScenario(t, p, []tick{
+		{at: 0, signals: ready(1), want: 1, reason: ReasonHold},
+		{at: 50 * time.Second, signals: routed, want: 1, reason: ReasonHold},
+		{at: 2 * time.Minute, signals: routed, want: 1, reason: ReasonHold},
+		{at: 10 * time.Minute, signals: routed, want: 1, reason: ReasonHold},
+		{at: 10*time.Minute + 59*time.Second, signals: ready(1), want: 1, reason: ReasonHold},
+		{at: 11 * time.Minute, signals: ready(1), want: 0, reason: ReasonScaleToZero},
+	})
+}
+
 func TestScenarioShortIdleDoesNotFightColdStart(t *testing.T) {
 	p := with2(zeroPolicy, func(p *Policy) { p.ScaleToZeroAfter = 30 * time.Second })
 	runScenario(t, p, []tick{

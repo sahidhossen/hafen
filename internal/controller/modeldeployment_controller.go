@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -50,9 +51,9 @@ type ModelDeploymentReconciler struct {
 	RouterEndpoint string
 	// Metrics scrapes model pods. Nil means a metrics.Client with defaults.
 	Metrics MetricsSource
-	// Pending reports requests the router holds. Nil disables scale to
-	// zero, since nothing could scale the model back up; only tests leave it
-	// nil.
+	// Pending reports the requests the router holds and routes. Nil
+	// disables scale to zero, since nothing could scale the model back up;
+	// only tests leave it nil.
 	Pending PendingSource
 	// RouterMetrics scrapes the router pods for the canary analysis. Nil
 	// leaves the analysis with pod health only, so a canary can be rolled
@@ -74,9 +75,10 @@ type ModelDeploymentReconciler struct {
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
 
-	counters  requestCounters
-	baselines routerBaselines
-	rollouts  rolloutMemory
+	counters       tickMemory[map[types.UID]float64]
+	routerRequests tickMemory[map[string]map[string]float64]
+	baselines      routerBaselines
+	rollouts       rolloutMemory
 }
 
 // The reconciler never writes a ModelDeployment's spec or metadata, only its
@@ -98,6 +100,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if err := r.Get(ctx, req.NamespacedName, md); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.counters.forget(req.NamespacedName)
+			r.routerRequests.forget(req.NamespacedName)
 			r.baselines.forget(req.NamespacedName)
 			r.rollouts.forget(req.NamespacedName)
 			return ctrl.Result{}, nil

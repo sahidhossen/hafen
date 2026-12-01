@@ -158,3 +158,97 @@ func TestBuildSignals(t *testing.T) {
 		})
 	}
 }
+
+func TestRouterTraffic(t *testing.T) {
+	type counters = map[string]map[string]float64
+	prev := counters{"router-a": {"stable": 10}, "router-b": {"stable": 4, "canary": 2}}
+
+	tests := []struct {
+		name     string
+		prev     counters
+		load     RouterLoad
+		wantSeen bool
+		wantNext counters
+	}{
+		{
+			name:     "first tick after an operator restart only sets baselines",
+			load:     RouterLoad{Requests: counters{"router-a": {"stable": 10}}},
+			wantNext: counters{"router-a": {"stable": 10}},
+		},
+		{
+			name:     "unchanged counters are no traffic",
+			prev:     prev,
+			load:     RouterLoad{Requests: prev},
+			wantNext: prev,
+		},
+		{
+			name:     "a rise on one of several router pods is traffic",
+			prev:     prev,
+			load:     RouterLoad{Requests: counters{"router-a": {"stable": 10}, "router-b": {"stable": 5, "canary": 2}}},
+			wantSeen: true,
+			wantNext: counters{"router-a": {"stable": 10}, "router-b": {"stable": 5, "canary": 2}},
+		},
+		{
+			name:     "a lower counter above zero is a router restart with traffic",
+			prev:     prev,
+			load:     RouterLoad{Requests: counters{"router-a": {"stable": 3}, "router-b": {"stable": 4, "canary": 2}}},
+			wantSeen: true,
+			wantNext: counters{"router-a": {"stable": 3}, "router-b": {"stable": 4, "canary": 2}},
+		},
+		{
+			name:     "a new series on a known router pod is traffic",
+			prev:     prev,
+			load:     RouterLoad{Requests: counters{"router-a": {"stable": 10, "canary": 1}, "router-b": {"stable": 4, "canary": 2}}},
+			wantSeen: true,
+			wantNext: counters{"router-a": {"stable": 10, "canary": 1}, "router-b": {"stable": 4, "canary": 2}},
+		},
+		{
+			name:     "a series that is gone, such as a finished canary, is no traffic",
+			prev:     prev,
+			load:     RouterLoad{Requests: counters{"router-a": {"stable": 10}, "router-b": {"stable": 4}}},
+			wantNext: counters{"router-a": {"stable": 10}, "router-b": {"stable": 4}},
+		},
+		{
+			name:     "a new router pod only sets its baseline and a gone one is dropped",
+			prev:     prev,
+			load:     RouterLoad{Requests: counters{"router-a": {"stable": 10}, "router-c": {"stable": 50}}},
+			wantNext: counters{"router-a": {"stable": 10}, "router-c": {"stable": 50}},
+		},
+		{
+			name:     "a router pod that did not answer keeps its counters",
+			prev:     prev,
+			load:     RouterLoad{Requests: counters{"router-a": {"stable": 10}}, Unanswered: []string{"router-b"}},
+			wantNext: prev,
+		},
+		{
+			name:     "a request in flight is traffic though no counter rose",
+			prev:     prev,
+			load:     RouterLoad{Requests: prev, InFlight: 1},
+			wantSeen: true,
+			wantNext: prev,
+		},
+		{
+			name:     "a request in flight is traffic on the first tick after an operator restart",
+			load:     RouterLoad{Requests: counters{"router-a": {"stable": 10}}, InFlight: 1},
+			wantSeen: true,
+			wantNext: counters{"router-a": {"stable": 10}},
+		},
+		{
+			name:     "no router pod read keeps every counter",
+			prev:     prev,
+			load:     RouterLoad{},
+			wantNext: prev,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen, next := routerTraffic(tt.prev, tt.load)
+			if seen != tt.wantSeen {
+				t.Errorf("traffic seen = %v, want %v", seen, tt.wantSeen)
+			}
+			if !maps.EqualFunc(next, tt.wantNext, maps.Equal) {
+				t.Errorf("next = %v, want %v", next, tt.wantNext)
+			}
+		})
+	}
+}

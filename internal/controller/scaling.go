@@ -67,42 +67,58 @@ type MetricsSource interface {
 	ScrapeAll(ctx context.Context, targets []metrics.Target, concurrency int) []metrics.Result
 }
 
-// PendingSource reports how many requests the router holds for a
-// ModelDeployment because no pod can serve them yet.
+// RouterLoad is what the router pods report for one ModelDeployment on one tick.
+type RouterLoad struct {
+	// Pending is the number of requests held because no pod can serve them
+	// yet, summed over the router pods that answered.
+	Pending int64
+	// Requests holds the request counter of each router pod that answered,
+	// keyed by pod name and then by model version.
+	Requests map[string]map[string]float64
+	// InFlight is the number of requests being proxied to the model, summed
+	// over the router pods that answered.
+	InFlight float64
+	// Unanswered names the router pods that exist but did not answer.
+	Unanswered []string
+}
+
+// PendingSource reports what the router pods see for a ModelDeployment: the
+// requests they hold because no pod can serve them yet and the requests they
+// routed to it.
 type PendingSource interface {
-	Pending(ctx context.Context, md types.NamespacedName) (int64, error)
+	Load(ctx context.Context, md types.NamespacedName) (RouterLoad, error)
 }
 
 var defaultMetricsSource MetricsSource = &metrics.Client{}
 
-// requestCounters remembers each pod's request counter from the last tick,
-// per ModelDeployment, to tell whether traffic arrived in between. It lives
-// in memory only: after an operator restart the first tick has nothing to
-// compare against, so traffic shows only through running and waiting
-// requests until the second tick, which at worst delays scale to zero by one
-// interval.
-type requestCounters struct {
+// tickMemory keeps a value per ModelDeployment from one scaling tick to the
+// next, such as the request counters, to tell whether traffic arrived in
+// between. It lives in memory only: after an operator restart the first tick
+// has nothing to compare against, so traffic shows only through running,
+// waiting and pending requests until the second tick, which at worst delays
+// scale to zero by one interval.
+type tickMemory[V any] struct {
 	mu sync.Mutex
-	m  map[types.NamespacedName]map[types.UID]float64
+	m  map[types.NamespacedName]V
 }
 
-func (c *requestCounters) get(key types.NamespacedName) map[types.UID]float64 {
+func (c *tickMemory[V]) get(key types.NamespacedName) V {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.m[key]
 }
 
-// set replaces the counters of key, which drops pods that are gone.
-func (c *requestCounters) set(key types.NamespacedName, counters map[types.UID]float64) {
+// set replaces the value of key, which drops pods that are gone.
+func (c *tickMemory[V]) set(key types.NamespacedName, v V) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil {
-		c.m = map[types.NamespacedName]map[types.UID]float64{}
+		c.m = map[types.NamespacedName]V{}
 	}
-	c.m[key] = counters
+	c.m[key] = v
 }
 
-func (c *requestCounters) forget(key types.NamespacedName) {
+func (c *tickMemory[V]) forget(key types.NamespacedName) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.m, key)
@@ -254,17 +270,23 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	signals.Replicas = deploymentReplicas(dep)
 	signals.ReadyReplicas = ready
 	var pendingErr error
+	routerReqs := r.routerRequests.get(key)
 	if r.Pending != nil {
 		// On a partial failure the pods that answered still count: pending
 		// requests they report are real demand. At zero replicas a lower
 		// count is impossible, so a failure there only waits for the next tick.
-		var pending int64
-		pending, pendingErr = r.Pending.Pending(ctx, key)
+		var load RouterLoad
+		load, pendingErr = r.Pending.Load(ctx, key)
 		if err := pendingErr; err != nil {
 			logf.FromContext(ctx).Info("Failed to read router pending requests, deciding on the pods that answered",
-				"pending", pending, "error", err.Error())
+				"pending", load.Pending, "error", err.Error())
 		}
-		signals.RouterPending = pending
+		signals.RouterPending = load.Pending
+		// Custom runtimes may expose no request counter, so a fast model
+		// that never queues shows its traffic only through the router.
+		var routed bool
+		routed, routerReqs = routerTraffic(routerReqs, load)
+		signals.TrafficSeen = signals.TrafficSeen || routed
 	}
 
 	prev := md.Status.Scaling
@@ -330,6 +352,7 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	from := signals.Replicas
 	if decision.Replicas == from {
 		r.counters.set(key, sig.counters)
+		r.routerRequests.set(key, routerReqs)
 		return nil
 	}
 	dep.Spec.Replicas = new(decision.Replicas)
@@ -339,6 +362,7 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	// Counters are kept only once the tick is applied, so a failed update
 	// does not swallow the traffic the retry should see.
 	r.counters.set(key, sig.counters)
+	r.routerRequests.set(key, routerReqs)
 	st.LastScaleTime = statusTime(now)
 	r.eventf(md, dep, corev1.EventTypeNormal, scaleEventReason(from, decision.Replicas), actionScale, "%s", decision.Message)
 	logf.FromContext(ctx).Info("Scaled model Deployment", "deployment", dep.Name, "from", from, "to", decision.Replicas,

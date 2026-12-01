@@ -39,12 +39,14 @@ import (
 	"github.com/sahidhossen/hafen/internal/metrics"
 )
 
-// fakeMetrics serves a vLLM load or an error per pod name.
+// fakeMetrics serves a vLLM load or an error per pod name. With queueMetric
+// set it serves a custom runtime that exposes only that queue gauge.
 type fakeMetrics struct {
-	mu    sync.Mutex
-	model string
-	loads map[string]vllmLoad
-	errs  map[string]error
+	mu          sync.Mutex
+	model       string
+	queueMetric string
+	loads       map[string]vllmLoad
+	errs        map[string]error
 }
 
 func (f *fakeMetrics) set(pod string, l vllmLoad) {
@@ -70,18 +72,28 @@ func (f *fakeMetrics) ScrapeAll(_ context.Context, targets []metrics.Target, _ i
 			out[i].Err = err
 			continue
 		}
-		out[i].Sample = vllmSample(f.model, f.loads[t.Name])
+		if f.queueMetric == "" {
+			out[i].Sample = vllmSample(f.model, f.loads[t.Name])
+			continue
+		}
+		sample, err := metrics.Parse(fmt.Appendf(nil, "%s %g\n", f.queueMetric, f.loads[t.Name].waiting), "")
+		if err != nil {
+			panic(err)
+		}
+		out[i].Sample = sample
 	}
 	return out
 }
 
 type fakePending struct {
-	n   int64
-	err error
+	n        int64
+	requests map[string]map[string]float64
+	inFlight float64
+	err      error
 }
 
-func (f *fakePending) Pending(context.Context, types.NamespacedName) (int64, error) {
-	return f.n, f.err
+func (f *fakePending) Load(context.Context, types.NamespacedName) (RouterLoad, error) {
+	return RouterLoad{Pending: f.n, Requests: f.requests, InFlight: f.inFlight}, f.err
 }
 
 var _ = Describe("Stable autoscaling", func() {
@@ -178,14 +190,9 @@ var _ = Describe("Stable autoscaling", func() {
 		Expect(k8sClient.Delete(ctx, &corev1.Pod{Name: md.Name + "-" + name, Namespace: namespace})).To(Succeed())
 	}
 
-	create := func(s servingv1alpha1.ScalingSpec) {
+	createSpec := func(spec servingv1alpha1.ModelDeploymentSpec) {
 		md = &servingv1alpha1.ModelDeployment{
-			Name: uniqueName("scale"), Namespace: namespace,
-			Spec: servingv1alpha1.ModelDeploymentSpec{
-				Runtime: servingv1alpha1.RuntimeVLLM,
-				Model:   servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-0.6B"},
-				Scaling: &s,
-			},
+			Name: uniqueName("scale"), Namespace: namespace, Spec: spec,
 		}
 		Expect(k8sClient.Create(ctx, md)).To(Succeed())
 		source.model = md.Name
@@ -200,6 +207,24 @@ var _ = Describe("Stable autoscaling", func() {
 				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, pvc))).To(Succeed())
 			}
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, md))).To(Succeed())
+		})
+	}
+
+	create := func(s servingv1alpha1.ScalingSpec) {
+		createSpec(servingv1alpha1.ModelDeploymentSpec{
+			Runtime: servingv1alpha1.RuntimeVLLM,
+			Model:   servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-0.6B"},
+			Scaling: &s,
+		})
+	}
+
+	createCustom := func(s servingv1alpha1.ScalingSpec) {
+		source.queueMetric = "te_queue_size"
+		createSpec(servingv1alpha1.ModelDeploymentSpec{
+			Runtime: servingv1alpha1.RuntimeCustom,
+			Model:   servingv1alpha1.ModelSource{Source: "hf://BAAI/bge-small-en-v1.5"},
+			Engine:  &servingv1alpha1.EngineSpec{Image: "ghcr.io/huggingface/tei:1.8", QueueDepthMetric: source.queueMetric},
+			Scaling: &s,
 		})
 	}
 
@@ -358,6 +383,68 @@ var _ = Describe("Stable autoscaling", func() {
 		current = getMD()
 		Expect(current.Status.Phase).NotTo(Equal(servingv1alpha1.PhaseReady), "no pod serves the model yet")
 		Expect(*current.Status.Scaling.DesiredReplicas).To(Equal(int32(1)))
+	})
+
+	It("keeps a custom runtime with router traffic and no queue awake, and scales it to zero once traffic stops", func() {
+		createCustom(servingv1alpha1.ScalingSpec{
+			MinReplicas: new(int32(0)), MaxReplicas: new(int32(2)),
+			ScaleToZeroAfter: &metav1.Duration{Duration: time.Minute},
+		})
+		reconcileOnce()
+		addPod("a", vllmLoad{})
+		setDeploymentStatus(1)
+		routed := 10.0
+		pending.requests = map[string]map[string]float64{"router-a": {"stable": routed}}
+		reconcileOnce()
+		drainEvents(recorder)
+
+		for range 4 {
+			advance(30 * time.Second)
+			routed += 5
+			pending.requests = map[string]map[string]float64{"router-a": {"stable": routed}}
+			reconcileOnce()
+			Expect(replicas()).To(Equal(int32(1)), "the router routed requests since the last tick")
+			Expect(scaling().LastTrafficTime.Time).To(BeTemporally("==", now))
+		}
+		Expect(scaleEvents()).To(BeEmpty())
+
+		advance(30 * time.Second)
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(1)), "only 30s since the last routed request")
+
+		advance(30 * time.Second)
+		reconcileOnce()
+		Expect(replicas()).To(BeZero())
+		Expect(scaleEvents()).To(ConsistOf("Normal ScaledToZero no traffic for 1m0s >= scaleToZeroAfter 1m0s, replicas 1 -> 0"))
+	})
+
+	It("keeps a custom runtime awake through a long request in flight with no completions", func() {
+		createCustom(servingv1alpha1.ScalingSpec{
+			MinReplicas: new(int32(0)), MaxReplicas: new(int32(2)),
+			ScaleToZeroAfter: &metav1.Duration{Duration: time.Minute},
+		})
+		reconcileOnce()
+		addPod("a", vllmLoad{})
+		setDeploymentStatus(1)
+		pending.requests = map[string]map[string]float64{"router-a": {"stable": 10}}
+		pending.inFlight = 1
+		reconcileOnce()
+		drainEvents(recorder)
+
+		for range 4 {
+			advance(30 * time.Second)
+			reconcileOnce()
+			Expect(replicas()).To(Equal(int32(1)), "a request is still in flight")
+		}
+		Expect(scaleEvents()).To(BeEmpty())
+
+		pending.inFlight = 0
+		advance(30 * time.Second)
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(1)), "only 30s since the request was last seen in flight")
+		advance(30 * time.Second)
+		reconcileOnce()
+		Expect(replicas()).To(BeZero())
 	})
 
 	It("does not scale to zero while the router cannot be read", func() {

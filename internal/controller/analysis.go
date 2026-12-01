@@ -400,7 +400,7 @@ func canaryTraffic(results []metrics.Result, md types.NamespacedName, prev map[s
 }
 
 func readCanarySeries(s metrics.Sample, md types.NamespacedName) canarySeries {
-	f := metrics.Filter{"namespace": md.Namespace, "model": md.Name, "version": router.VersionCanary}
+	f := routerFilter(md, router.VersionCanary)
 	var out canarySeries
 	out.requests, _ = s.Sum(router.MetricRequestsTotal, f)
 	out.errors, _ = s.Sum(router.MetricRequestErrorsTotal, f)
@@ -464,7 +464,7 @@ func analysisStatus(st rollout.State, hash, reason, message string) *servingv1al
 }
 
 // routerBaselines remembers the canary series each router pod reported on
-// the last check, per ModelDeployment. Like requestCounters it lives in
+// the last check, per ModelDeployment. Like the scaling tickMemory it lives in
 // memory only: after an operator restart the first check only sets the
 // baselines, which delays the analysis by one interval.
 type routerBaselines struct {
