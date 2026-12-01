@@ -117,6 +117,8 @@ The operator measures the canary from the router, not from the canary pods. Ever
 
 A single breach rolls the canary back: its weight goes to 0 at once, its pods are removed, the phase turns `RolledBack`, the `CanaryHealthy` condition names the metric that failed, and a `RolledBack` warning event carries the numbers. A rollback is never retried automatically; changing the canary spec starts a new rollout.
 
+For a worked example and how to read status and events, see the [canary rollout guide](canary-rollouts.md).
+
 On promotion the stable Deployment switches to the canary's model, traffic goes to 100% stable and the canary is removed. The operator never writes the spec, so GitOps tools stay in charge of it ([ADR 0013](adr/0013-status-only-promotion.md)). `status.lastRollout` records the promoted model and the `spec.model` it replaced, and the promoted model keeps serving for as long as `spec.model` is unchanged, whether `rollout.canary` stays, changes weight or is removed. Updating `spec.model` to the promoted version leaves the pods untouched; setting it to any other model rolls that model out. A decision is keyed on the canary's model only, so changing the weight never restarts or undoes it.
 
 ## Runtimes
