@@ -2,6 +2,8 @@
 IMG ?= controller:latest
 # MOCK_IMG is the image for the mock model server used in tests.
 MOCK_IMG ?= hafen-mock:dev
+# ROUTER_IMG is the image for the shared OpenAI-compatible router.
+ROUTER_IMG ?= hafen-router:dev
 # YEAR is the copyright year in generated file headers. It is fixed so
 # regenerating code in a later year does not change existing files.
 YEAR ?= 2026
@@ -111,6 +113,10 @@ docker-build: ## Build docker image with the manager.
 docker-build-mock: ## Build docker image with the mock model server.
 	$(CONTAINER_TOOL) build -f runtimes/mock/Dockerfile -t ${MOCK_IMG} .
 
+.PHONY: docker-build-router
+docker-build-router: ## Build docker image with the router.
+	$(CONTAINER_TOOL) build -f cmd/router/Dockerfile -t ${ROUTER_IMG} .
+
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
@@ -136,6 +142,7 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
 	mkdir -p dist
 	cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
+	cd config/router && "$(KUSTOMIZE)" edit set image router=${ROUTER_IMG}
 	"$(KUSTOMIZE)" build config/default > dist/install.yaml
 
 ##@ Deployment
@@ -159,7 +166,7 @@ deploy: manifests kustomize ## Deploy controller to the K8s cluster in ~/.kube/c
 	@# An overlay in bin/ sets the image, so deploying leaves config/ unchanged.
 	mkdir -p bin/deploy
 	printf 'resources:\n- ../../config/default\n' > bin/deploy/kustomization.yaml
-	cd bin/deploy && "$(KUSTOMIZE)" edit set image controller=$(IMG)
+	cd bin/deploy && "$(KUSTOMIZE)" edit set image controller=$(IMG) router=$(ROUTER_IMG)
 	"$(KUSTOMIZE)" build bin/deploy | "$(KUBECTL)" apply -f -
 
 .PHONY: undeploy
@@ -194,13 +201,15 @@ KIND_IMG ?= hafen-operator:dev
 kind-load dev: IMG = $(KIND_IMG)
 
 .PHONY: kind-load
-kind-load: docker-build docker-build-mock ## Build the operator and mock images and load them into the kind cluster.
-	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(IMG)" "$(MOCK_IMG)"
+kind-load: docker-build docker-build-mock docker-build-router ## Build the operator, mock and router images and load them into the kind cluster.
+	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(IMG)" "$(MOCK_IMG)" "$(ROUTER_IMG)"
 
 .PHONY: dev
-dev: kind-up kind-load deploy ## Entry point for kind: create the cluster, build and load images, deploy the operator.
+dev: kind-up kind-load deploy ## Entry point for kind: create the cluster, build and load images, deploy the operator and router.
 	"$(KUBECTL)" -n hafen-system rollout restart deployment/hafen-controller-manager
 	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-controller-manager --timeout 120s
+	"$(KUBECTL)" -n hafen-system rollout restart deployment/hafen-router
+	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-router --timeout 120s
 
 ##@ Dependencies
 

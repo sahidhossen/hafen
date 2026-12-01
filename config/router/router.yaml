@@ -1,0 +1,124 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: router
+  namespace: system
+  labels:
+    app.kubernetes.io/name: hafen
+    app.kubernetes.io/component: router
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # Two replicas keep the shared endpoint up through a node drain or a
+  # rolling update, since every model's traffic passes through the router.
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hafen
+      app.kubernetes.io/component: router
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: router
+      labels:
+        app.kubernetes.io/name: hafen
+        app.kubernetes.io/component: router
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: hafen
+                  app.kubernetes.io/component: router
+      containers:
+      - name: router
+        command:
+        - /router
+        args:
+        - --listen-address=:8080
+        - --metrics-bind-address=:9090
+        image: router:latest
+        # IfNotPresent lets the pod use images loaded with "kind load".
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        - containerPort: 9090
+          name: metrics
+          protocol: TCP
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - "ALL"
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 5
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+        resources:
+          limits:
+            cpu: "1"
+            memory: 256Mi
+          requests:
+            cpu: 100m
+            memory: 64Mi
+      serviceAccountName: router
+      # Longer than the router's own 30s drain so streamed responses can
+      # finish before the kubelet kills the pod.
+      terminationGracePeriodSeconds: 40
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: router
+  namespace: system
+  labels:
+    app.kubernetes.io/name: hafen
+    app.kubernetes.io/component: router
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: http
+  selector:
+    app.kubernetes.io/name: hafen
+    app.kubernetes.io/component: router
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: router
+  namespace: system
+  labels:
+    app.kubernetes.io/name: hafen
+    app.kubernetes.io/component: router
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hafen
+      app.kubernetes.io/component: router

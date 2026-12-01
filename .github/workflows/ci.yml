@@ -72,3 +72,5 @@ jobs:
         run: make docker-build IMG=hafen-operator:ci
       - name: Build mock runtime image
         run: make docker-build-mock MOCK_IMG=hafen-mock:ci
+      - name: Build router image
+        run: make docker-build-router ROUTER_IMG=hafen-router:ci
