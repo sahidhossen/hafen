@@ -109,11 +109,18 @@ spec:
                 properties:
                   revision:
                     default: main
-                    description: revision is the branch, tag or commit of the model
-                      repository.
+                    description: |-
+                      revision is the branch, tag or commit of the model repository, for
+                      example main, v1.0, a commit SHA or refs/pr/1. It becomes part of the
+                      weight cache path, so ".." segments and leading or trailing slashes are
+                      rejected.
                     maxLength: 128
                     minLength: 1
+                    pattern: ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
                     type: string
+                    x-kubernetes-validations:
+                    - message: revision must not contain '..' path segments
+                      rule: '!(''/'' + self + ''/'').contains(''/../'')'
                   source:
                     description: |-
                       source is the model location. Only Hugging Face repositories in the form
@@ -193,11 +200,18 @@ spec:
                         properties:
                           revision:
                             default: main
-                            description: revision is the branch, tag or commit of
-                              the model repository.
+                            description: |-
+                              revision is the branch, tag or commit of the model repository, for
+                              example main, v1.0, a commit SHA or refs/pr/1. It becomes part of the
+                              weight cache path, so ".." segments and leading or trailing slashes are
+                              rejected.
                             maxLength: 128
                             minLength: 1
+                            pattern: ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
                             type: string
+                            x-kubernetes-validations:
+                            - message: revision must not contain '..' path segments
+                              rule: '!(''/'' + self + ''/'').contains(''/../'')'
                           source:
                             description: |-
                               source is the model location. Only Hugging Face repositories in the form

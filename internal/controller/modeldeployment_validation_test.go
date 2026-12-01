@@ -164,6 +164,13 @@ var _ = Describe("ModelDeployment validation", func() {
   runtime: vllm
   model: {source: hf://org/a, revision: v1}
   rollout: {canary: {model: {source: hf://org/a, revision: v2}}}`),
+		Entry("revision with a path, a SHA and a tag", `
+  runtime: vllm
+  model: {source: hf://org/a, revision: refs/pr/1}
+  rollout: {canary: {model: {source: hf://org/a, revision: 2f9c1e0b8a7d6c5e4f3a2b1c0d9e8f7a6b5c4d3e}}}`),
+		Entry("revision v1.0 with dots inside a segment", `
+  runtime: vllm
+  model: {source: hf://org/a, revision: v1.0..rc1}`),
 		Entry("canary weight 99", `
   runtime: vllm
   model: {source: hf://org/a}
@@ -241,6 +248,34 @@ var _ = Describe("ModelDeployment validation", func() {
 		Entry("empty revision", `
   runtime: vllm
   model: {source: hf://org/model, revision: ""}`, "spec.model.revision"),
+		Entry("revision that climbs out", `
+  runtime: vllm
+  model: {source: hf://org/model, revision: ../x}`, "revision must not contain '..' path segments"),
+		Entry("revision with a .. segment in the middle", `
+  runtime: vllm
+  model: {source: hf://org/model, revision: a/../b}`, "revision must not contain '..' path segments"),
+		Entry("revision that is only ..", `
+  runtime: vllm
+  model: {source: hf://org/model, revision: ".."}`, "revision must not contain '..' path segments"),
+		Entry("revision ending in ..", `
+  runtime: vllm
+  model: {source: hf://org/model, revision: a/..}`, "revision must not contain '..' path segments"),
+		Entry("canary revision with a .. segment", `
+  runtime: vllm
+  model: {source: hf://org/a}
+  rollout: {canary: {model: {source: hf://org/a, revision: ../main}}}`, "spec.rollout.canary.model.revision"),
+		Entry("revision with a leading slash", `
+  runtime: vllm
+  model: {source: hf://org/model, revision: /main}`, "spec.model.revision: Invalid value"),
+		Entry("revision with a trailing slash", `
+  runtime: vllm
+  model: {source: hf://org/model, revision: main/}`, "spec.model.revision: Invalid value"),
+		Entry("revision with an empty segment", `
+  runtime: vllm
+  model: {source: hf://org/model, revision: a//b}`, "spec.model.revision: Invalid value"),
+		Entry("revision with a space", `
+  runtime: vllm
+  model: {source: hf://org/model, revision: "my branch"}`, "spec.model.revision: Invalid value"),
 		Entry("source with empty org", `
   runtime: vllm
   model: {source: "hf:///x"}`, "spec.model.source: Invalid value"),

@@ -42,11 +42,16 @@ type ModelSource struct {
 	// +kubebuilder:validation:MaxLength=253
 	Source string `json:"source"`
 
-	// revision is the branch, tag or commit of the model repository.
+	// revision is the branch, tag or commit of the model repository, for
+	// example main, v1.0, a commit SHA or refs/pr/1. It becomes part of the
+	// weight cache path, so ".." segments and leading or trailing slashes are
+	// rejected.
 	// +optional
 	// +kubebuilder:default=main
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`
+	// +kubebuilder:validation:XValidation:rule="!('/' + self + '/').contains('/../')",message="revision must not contain '..' path segments"
 	Revision string `json:"revision,omitempty"`
 }
 
