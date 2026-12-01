@@ -63,17 +63,18 @@ func deleteObject(obj *unstructured.Unstructured) {
 }
 
 var _ = Describe("ModelDeployment validation", func() {
-	DescribeTable("accepts the samples",
+	DescribeTable("accepts the samples and examples",
 		func(file string) {
-			manifest, err := os.ReadFile(filepath.Join("..", "..", "config", "samples", file))
+			manifest, err := os.ReadFile(filepath.Join("..", "..", file))
 			Expect(err).NotTo(HaveOccurred())
 			obj := objectFromYAML(string(manifest))
 			obj.SetName(uniqueName(obj.GetName()))
 			Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 			deleteObject(obj)
 		},
-		Entry("full example", "serving_v1alpha1_modeldeployment.yaml"),
-		Entry("CPU example", "serving_v1alpha1_modeldeployment_cpu.yaml"),
+		Entry("full sample", "config/samples/serving_v1alpha1_modeldeployment.yaml"),
+		Entry("CPU sample", "config/samples/serving_v1alpha1_modeldeployment_cpu.yaml"),
+		Entry("TEI embeddings example", "examples/tei-embeddings/modeldeployment.yaml"),
 	)
 
 	It("applies defaults to a minimal object", func() {

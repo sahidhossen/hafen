@@ -1,0 +1,112 @@
+# The TEI example from examples/tei-embeddings serves Qwen3-Embedding-0.6B as
+# a custom runtime: it becomes Ready, answers an OpenAI embeddings request
+# through the router and scales to a second replica on TEI's te_queue_size
+# gauge under load.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tei-embeddings
+spec:
+  steps:
+    - name: create the ModelDeployment from the example
+      try:
+        # TEI has no multi-arch CPU image, so arm64 nodes get the arm64 tag
+        # of the same release.
+        - script:
+            content: |
+              arch=$(kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.architecture}')
+              manifest=../../../examples/tei-embeddings/modeldeployment.yaml
+              if [ "$arch" = arm64 ]; then
+                sed 's|text-embeddings-inference:cpu-|text-embeddings-inference:cpu-arm64-|' "$manifest"
+              else
+                cat "$manifest"
+              fi | kubectl apply -n "$NAMESPACE" -f -
+            check:
+              ($error == null): true
+    - name: wait until it is ready
+      try:
+        - assert:
+            file: assert-ready.yaml
+    - name: send an embeddings request through the router
+      try:
+        # See test/e2e/mock-ready for the curl flags and why the answer is
+        # read from the pod's logs.
+        - script:
+            content: |
+              kubectl run embeddings -n "$NAMESPACE" --image="${CURL_IMAGE:?set CURL_IMAGE or use make e2e-real}" \
+                --image-pull-policy=Never --restart=Never --command -- \
+                curl -sS --fail-with-body --max-time 120 --retry 3 --retry-connrefused \
+                -H 'Content-Type: application/json' \
+                -d '{"model":"qwen3-embedding","input":"Hafen is a harbour for models."}' \
+                "http://hafen-router.hafen-system.svc/v1/embeddings"
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: embeddings
+              status:
+                (phase == 'Succeeded' || phase == 'Failed'): true
+        - script:
+            content: |
+              test "$(kubectl get pod -n "$NAMESPACE" embeddings -o jsonpath='{.status.phase}')" = Succeeded
+              kubectl logs -n "$NAMESPACE" embeddings
+            check:
+              ($error == null): true
+              (json_parse($stdout).model): qwen3-embedding
+              (length(json_parse($stdout).data[0].embedding)): 1024
+    - name: send load through the router
+      try:
+        # Sixteen clients send inputs of about 450 tokens for up to ten
+        # minutes. One CPU pod embeds a few of them per second, so most wait
+        # in TEI's queue, well above the target of four per pod.
+        - script:
+            content: |
+              kubectl apply -n "$NAMESPACE" -f - <<YAML
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: loadtest
+              spec:
+                backoffLimit: 0
+                template:
+                  spec:
+                    restartPolicy: Never
+                    containers:
+                      - name: loadtest
+                        image: ${CURL_IMAGE:?set CURL_IMAGE or use make e2e-real}
+                        imagePullPolicy: Never
+                        command:
+                          - sh
+                          - -c
+                          - |
+                            text=\$(for i in \$(seq 50); do printf 'the quick brown fox jumps over the lazy dog '; done)
+                            body="{\"model\":\"qwen3-embedding\",\"input\":\"\$text\"}"
+                            end=\$((\$(date +%s) + 600))
+                            for w in \$(seq 16); do
+                              while [ \$(date +%s) -lt \$end ]; do
+                                curl -sS -o /dev/null --max-time 120 -H 'Content-Type: application/json' \
+                                  -d "\$body" http://hafen-router.hafen-system.svc/v1/embeddings
+                              done &
+                            done
+                            wait
+              YAML
+            check:
+              ($error == null): true
+    - name: scale up on TEI's queue depth
+      try:
+        - assert:
+            file: assert-scaled-up.yaml
+        # The router holds no requests while a pod is ready, so the queue
+        # depth in the note is TEI's te_queue_size.
+        - script:
+            content: |
+              kubectl get events.events.k8s.io -n "$NAMESPACE" \
+                -o jsonpath='{range .items[?(@.reason=="ScaledUp")]}{.note}{"\n"}{end}'
+            check:
+              ($error == null): true
+              (contains($stdout, 'replicas 1 -> 2')): true
+              (contains($stdout, 'queue depth 0 ')): false
+      catch:
+        - podLogs:
+            selector: job-name=loadtest

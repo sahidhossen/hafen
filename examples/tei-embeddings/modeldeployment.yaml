@@ -1,0 +1,41 @@
+# Qwen3-Embedding-0.6B on Hugging Face Text Embeddings Inference (TEI), CPU.
+# TEI runs as a custom runtime with no wrapper: Hafen downloads the weights to
+# MODEL_PATH and sets SERVED_MODEL_NAME, which TEI reads as its OpenAI model id.
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: qwen3-embedding
+spec:
+  runtime: custom
+  model:
+    source: hf://Qwen/Qwen3-Embedding-0.6B
+    revision: 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
+  engine:
+    # TEI publishes separate CPU images per architecture. Use
+    # ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.9.4 on arm64
+    # nodes, such as kind on Apple Silicon.
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    args:
+      # Hafen also sets MODEL_ID to the Hub id, which TEI would otherwise read
+      # and download on its own.
+      - --model-id=$(MODEL_PATH)
+      # The default of 16384 makes CPU warmup allocate attention buffers of
+      # many GiB. Longer inputs are truncated to this many tokens.
+      - --max-batch-tokens=2048
+      # The weights are bfloat16. TEI widens them to float32 on CPU unless
+      # told otherwise, which needs more than 3Gi during warmup.
+      - --dtype=float16
+    # The TEI image sets PORT=80, and engine.args may not set the port.
+    port: 80
+    healthPath: /health
+    queueDepthMetric: te_queue_size
+  resources:
+    gpu: 0
+    # About 1.5 GiB once warm, with headroom for warmup and full batches.
+    memory: 3Gi
+  cache:
+    size: 3Gi
+  scaling:
+    minReplicas: 1
+    maxReplicas: 2
+    targetQueueDepth: 4

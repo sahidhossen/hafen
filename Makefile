@@ -291,7 +291,7 @@ E2E_REAL_CLUSTER ?= hafen-e2e-real
 E2E_REAL_KUBECONFIG ?= $(LOCALBIN)/e2e-real.kubeconfig
 
 .PHONY: e2e-real
-e2e-real: kind chainsaw kustomize ## Run the real vLLM CPU tests in test/e2e-real on a fresh kind cluster. Local only; downloads an image and a model.
+e2e-real: kind chainsaw kustomize ## Run the real vLLM CPU and TEI tests in test/e2e-real on a fresh kind cluster. Local only; downloads images and models.
 	@# Same flow as make e2e. config/default keeps the weight downloader on,
 	@# so the test downloads the model for real.
 	@cleanup() { \

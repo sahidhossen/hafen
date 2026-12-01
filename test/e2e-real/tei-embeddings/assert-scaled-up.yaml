@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qwen3-embedding-stable
+spec:
+  replicas: 2
+status:
+  readyReplicas: 2
+---
+apiVersion: events.k8s.io/v1
+kind: Event
+reason: ScaledUp
+regarding:
+  kind: ModelDeployment
+  name: qwen3-embedding
