@@ -1,0 +1,13 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: scale-to-zero
+status:
+  phase: Ready
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scale-to-zero-stable
+status:
+  readyReplicas: 1

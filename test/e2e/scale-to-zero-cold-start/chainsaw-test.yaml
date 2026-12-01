@@ -1,0 +1,56 @@
+# A ModelDeployment with minReplicas 0 scales to zero after scaleToZeroAfter
+# without traffic, and a request through the router brings it back: the
+# router holds the request until a pod is ready, then answers it.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scale-to-zero-cold-start
+spec:
+  steps:
+    - name: create the ModelDeployment
+      try:
+        - apply:
+            file: modeldeployment.yaml
+        - assert:
+            file: assert-ready.yaml
+    - name: scale to zero without traffic
+      try:
+        - assert:
+            file: assert-zero.yaml
+    - name: send a request through the router
+      try:
+        # The router holds the request while the model scales from zero, so
+        # one attempt is enough once it accepts the connection; --retry only
+        # covers a router that is briefly unreachable. See mock-ready for why
+        # the result is read from the pod's logs.
+        - script:
+            content: |
+              kubectl run cold-start -n "$NAMESPACE" --image="${CURL_IMAGE:?set CURL_IMAGE or use make e2e-run}" \
+                --image-pull-policy=Never --restart=Never --command -- \
+                curl -sS --fail-with-body --max-time 150 --retry 5 --retry-connrefused \
+                -H 'Content-Type: application/json' \
+                -d '{"model":"scale-to-zero","messages":[{"role":"user","content":"hello"}]}' \
+                -w '\nHTTP %{http_code}\n' \
+                "http://hafen-router.hafen-system.svc/v1/chat/completions"
+        - assert:
+            # Covers a slow first curl attempt plus one retry.
+            timeout: 6m
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: cold-start
+              status:
+                (phase == 'Succeeded' || phase == 'Failed'): true
+        - script:
+            content: |
+              kubectl logs -n "$NAMESPACE" cold-start
+              test "$(kubectl get pod -n "$NAMESPACE" cold-start -o jsonpath='{.status.phase}')" = Succeeded
+            check:
+              ($error == null): true
+              (contains($stdout, '"choices"')): true
+              (contains($stdout, 'HTTP 200')): true
+    - name: scaled from zero
+      try:
+        - assert:
+            file: assert-from-zero.yaml

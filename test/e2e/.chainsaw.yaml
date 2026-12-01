@@ -14,9 +14,11 @@ spec:
     error: 2m
     exec: 3m
   execution:
-    # Tests share one operator and one node, so they run one at a time until
-    # each test is known to be independent of the others' load.
-    parallel: 1
+    # Each test has its own namespace and a ModelDeployment with a name no
+    # other test uses, and scaling decisions read only that model's pods and
+    # its pending requests in the router, so tests do not see each other's
+    # load and can run at once.
+    parallel: 4
     failFast: false
   error:
     catch:

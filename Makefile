@@ -258,12 +258,20 @@ E2E_CURL_IMAGE ?= curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca
 # run it with imagePullPolicy Never, so nodes never pull it from Docker Hub.
 E2E_CURL_LOCAL_IMAGE ?= hafen-e2e-curl:8.17.0
 
+# E2E_MOCK_QUEUE_IMG is the queueing variant of MOCK_IMG the scaling tests run.
+E2E_MOCK_QUEUE_IMG ?= hafen-mock-queue:dev
+
 .PHONY: e2e-load-images
-e2e-load-images: kind ## Load the images the e2e tests use into the kind cluster.
+e2e-load-images: kind ## Build and load the images the e2e tests use into the kind cluster.
 	@# kind load cannot import a pulled multi-platform image, so build a
 	@# single-platform copy of the pinned image under a local name.
 	echo "FROM $(E2E_CURL_IMAGE)" | $(CONTAINER_TOOL) build -t "$(E2E_CURL_LOCAL_IMAGE)" -
-	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(E2E_CURL_LOCAL_IMAGE)"
+	@# A ModelDeployment cannot set the mock's environment, so the scaling
+	@# tests get a variant with the settings baked in: one request generates
+	@# at a time and takes a second for 20 tokens, so extra requests queue.
+	printf 'FROM %s\nENV MOCK_MAX_CONCURRENCY=1 MOCK_TOKENS_PER_SECOND=20\n' "$(MOCK_IMG)" | \
+		$(CONTAINER_TOOL) build -t "$(E2E_MOCK_QUEUE_IMG)" -
+	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(E2E_CURL_LOCAL_IMAGE)" "$(E2E_MOCK_QUEUE_IMG)"
 
 .PHONY: e2e-run
 e2e-run: chainsaw e2e-load-images ## Run the e2e tests against the kind cluster KIND_CLUSTER in the current kubeconfig, with the operator deployed.

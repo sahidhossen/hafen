@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scale-to-zero-stable
+spec:
+  replicas: 1
+status:
+  readyReplicas: 1
+---
+apiVersion: events.k8s.io/v1
+kind: Event
+reason: ScaledFromZero
+regarding:
+  kind: ModelDeployment
+  name: scale-to-zero

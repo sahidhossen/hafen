@@ -1,0 +1,25 @@
+# Six requests in flight for 60 seconds. Each takes one second on the queueing
+# mock, which serves one at a time, so a single pod has five waiting.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadtest
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: loadtest
+          # Built and loaded into the cluster by make e2e.
+          image: hafen-loadtest:dev
+          imagePullPolicy: Never
+          args:
+            # The load tester appends /v1/chat/completions to the base URL.
+            - --url=http://hafen-router.hafen-system.svc
+            - --model=scale-up-down
+            - --concurrency=6
+            - --duration=60s
+            - --max-tokens=20
+            - --timeout=60s
+            - --output=json

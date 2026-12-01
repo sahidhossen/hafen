@@ -1,0 +1,15 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: scale-up-down
+status:
+  phase: Ready
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scale-up-down-stable
+spec:
+  replicas: 1
+status:
+  readyReplicas: 1

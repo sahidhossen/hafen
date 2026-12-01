@@ -1,0 +1,24 @@
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: scale-up-down
+spec:
+  runtime: custom
+  model:
+    source: hf://hafen/mock
+  engine:
+    # The mock with MOCK_MAX_CONCURRENCY=1 and a slow token rate baked in,
+    # built and loaded by make e2e-run, so concurrent requests queue.
+    image: hafen-mock-queue:dev
+    port: 8000
+    healthPath: /health
+    queueDepthMetric: vllm:num_requests_waiting
+  resources:
+    gpu: 0
+    memory: 128Mi
+  cache:
+    size: 1Gi
+  scaling:
+    minReplicas: 1
+    maxReplicas: 3
+    targetQueueDepth: 1

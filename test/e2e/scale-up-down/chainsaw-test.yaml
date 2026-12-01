@@ -1,0 +1,51 @@
+# Queue depth scales a ModelDeployment up under load, and it scales back down
+# to minReplicas one pod at a time once the load stops. make e2e deploys the
+# operator with --scale-down-delay=20s, so each step down takes about 20 to 35
+# seconds: the delay plus up to one 15 second scaling interval.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scale-up-down
+spec:
+  steps:
+    - name: create the ModelDeployment
+      try:
+        - apply:
+            file: modeldeployment.yaml
+        - assert:
+            file: assert-ready.yaml
+    - name: send load through the router
+      try:
+        - apply:
+            file: loadtest-job.yaml
+    - name: scale up on queue depth
+      try:
+        - assert:
+            file: assert-scaled-up.yaml
+    - name: wait for the load to finish
+      try:
+        - assert:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: loadtest
+              status:
+                succeeded: 1
+      catch:
+        - podLogs:
+            selector: job-name=loadtest
+    - name: scale down to one replica, one pod at a time
+      try:
+        - assert:
+            timeout: 4m
+            file: assert-scaled-down.yaml
+        # Every ScaledDown note ends in "replicas N -> M"; each must remove
+        # exactly one pod.
+        - script:
+            content: |
+              kubectl get events.events.k8s.io -n "$NAMESPACE" \
+                -o jsonpath='{range .items[?(@.reason=="ScaledDown")]}{.note}{"\n"}{end}' |
+                awk 'NF { n++; print; if ($(NF-2) - $NF != 1) bad++ } END { exit (n == 0 || bad > 0) }'
+            check:
+              ($error == null): true

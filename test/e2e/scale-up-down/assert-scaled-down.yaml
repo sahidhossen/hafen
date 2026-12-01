@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scale-up-down-stable
+spec:
+  replicas: 1
+status:
+  readyReplicas: 1
+---
+apiVersion: events.k8s.io/v1
+kind: Event
+reason: ScaledDown
+regarding:
+  kind: ModelDeployment
+  name: scale-up-down
