@@ -1,0 +1,41 @@
+# Chainsaw settings for the real engine tests. Run them with make e2e-real.
+# They are local only: CI runs make e2e, which reads test/e2e alone.
+apiVersion: chainsaw.kyverno.io/v1alpha2
+kind: Configuration
+metadata:
+  name: hafen-e2e-real
+spec:
+  timeouts:
+    apply: 30s
+    # Covers pulling the vLLM CPU image, downloading the weights and loading
+    # the model on CPU on a fresh kind node.
+    assert: 30m
+    cleanup: 5m
+    delete: 5m
+    error: 5m
+    exec: 20m
+  execution:
+    # One vLLM CPU pod takes most of a laptop's Docker memory.
+    parallel: 1
+    failFast: true
+  error:
+    catch:
+      - events: {}
+      - describe:
+          apiVersion: serving.hafen.dev/v1alpha1
+          kind: ModelDeployment
+      - describe:
+          apiVersion: v1
+          kind: Pod
+      - podLogs:
+          selector: hafen.dev/model-deployment
+          container: download-weights
+          tail: 50
+      - podLogs:
+          selector: hafen.dev/model-deployment
+          container: model-server
+          tail: 100
+      - podLogs:
+          namespace: hafen-system
+          selector: control-plane=controller-manager
+          tail: 200

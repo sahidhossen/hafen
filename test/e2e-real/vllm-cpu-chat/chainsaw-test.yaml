@@ -1,0 +1,70 @@
+# A Qwen3-0.6B ModelDeployment on vLLM CPU downloads its weights into the
+# cache PVC, becomes Ready and answers a real chat completion through the
+# router. A replacement pod then finds the weights cached and skips the
+# download.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: vllm-cpu-chat
+spec:
+  steps:
+    - name: create the ModelDeployment
+      try:
+        - apply:
+            file: modeldeployment.yaml
+    - name: wait until it is ready
+      try:
+        - assert:
+            file: assert-ready.yaml
+    - name: the first pod downloaded the weights
+      try:
+        - script:
+            content: |
+              kubectl logs -n "$NAMESPACE" -l hafen.dev/model-deployment=qwen3-cpu -c download-weights --tail=-1
+            check:
+              ($error == null): true
+              (contains($stdout, 'downloading Qwen/Qwen3-0.6B@c1899de289a04d12100db370d81485cdf75e47ca')): true
+              (contains($stdout, 'cached Qwen/Qwen3-0.6B@c1899de289a04d12100db370d81485cdf75e47ca')): true
+    - name: send a chat completion through the router
+      try:
+        # See test/e2e/mock-ready for the curl flags and why the answer is
+        # read from the pod's logs. Thinking is off so a short max_tokens
+        # still ends in answer text.
+        - script:
+            content: |
+              kubectl run chat-completion -n "$NAMESPACE" --image="${CURL_IMAGE:?set CURL_IMAGE or use make e2e-real}" \
+                --image-pull-policy=Never --restart=Never --command -- \
+                curl -sS --fail-with-body --max-time 300 --retry 3 --retry-connrefused \
+                -H 'Content-Type: application/json' \
+                -d '{"model":"qwen3-cpu","max_tokens":32,"chat_template_kwargs":{"enable_thinking":false},"messages":[{"role":"user","content":"Say hello in one short sentence."}]}' \
+                "http://hafen-router.hafen-system.svc/v1/chat/completions"
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: chat-completion
+              status:
+                (phase == 'Succeeded' || phase == 'Failed'): true
+        - script:
+            content: |
+              test "$(kubectl get pod -n "$NAMESPACE" chat-completion -o jsonpath='{.status.phase}')" = Succeeded
+              kubectl logs -n "$NAMESPACE" chat-completion
+            check:
+              ($error == null): true
+              (length(json_parse($stdout).choices[0].message.content) > `0`): true
+    - name: a replacement pod reuses the cached weights
+      try:
+        # The old pod is gone once delete --wait returns, so the only pod
+        # left for the selector is its replacement.
+        - script:
+            content: |
+              kubectl delete pod -n "$NAMESPACE" -l hafen.dev/model-deployment=qwen3-cpu --wait
+              kubectl wait pod -n "$NAMESPACE" -l hafen.dev/model-deployment=qwen3-cpu --for=condition=Ready --timeout=15m
+              kubectl logs -n "$NAMESPACE" -l hafen.dev/model-deployment=qwen3-cpu -c download-weights --tail=-1
+            check:
+              ($error == null): true
+              (contains($stdout, 'Qwen/Qwen3-0.6B@c1899de289a04d12100db370d81485cdf75e47ca is cached in')): true
+              (contains($stdout, 'downloading')): false
+        - assert:
+            file: assert-ready.yaml

@@ -286,6 +286,41 @@ e2e-run: chainsaw e2e-load-images ## Run the e2e tests against the kind cluster 
 	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-controller-manager --timeout 120s
 	CURL_IMAGE="$(E2E_CURL_LOCAL_IMAGE)" "$(CHAINSAW)" test --no-color --config test/e2e/.chainsaw.yaml test/e2e
 
+# E2E_REAL_CLUSTER is the kind cluster make e2e-real creates and deletes.
+E2E_REAL_CLUSTER ?= hafen-e2e-real
+E2E_REAL_KUBECONFIG ?= $(LOCALBIN)/e2e-real.kubeconfig
+
+.PHONY: e2e-real
+e2e-real: kind chainsaw kustomize ## Run the real vLLM CPU tests in test/e2e-real on a fresh kind cluster. Local only; downloads an image and a model.
+	@# Same flow as make e2e. config/default keeps the weight downloader on,
+	@# so the test downloads the model for real.
+	@cleanup() { \
+		rc=$$?; \
+		if [ -n "$(E2E_KEEP)" ]; then \
+			echo "Kept kind cluster $(E2E_REAL_CLUSTER). Use it with: export KUBECONFIG=$(E2E_REAL_KUBECONFIG)"; \
+		else \
+			"$(KIND)" delete cluster --name "$(E2E_REAL_CLUSTER)" --kubeconfig "$(E2E_REAL_KUBECONFIG)" || \
+				"$(KIND)" delete cluster --name "$(E2E_REAL_CLUSTER)" --kubeconfig "$(E2E_REAL_KUBECONFIG)"; \
+		fi; \
+		exit $$rc; \
+	}; \
+	trap cleanup EXIT; \
+	trap 'exit 130' INT TERM; \
+	"$(KIND)" delete cluster --name "$(E2E_REAL_CLUSTER)" --kubeconfig "$(E2E_REAL_KUBECONFIG)"; \
+	KUBECONFIG="$(E2E_REAL_KUBECONFIG)" $(MAKE) --no-print-directory kind-up e2e-real-load deploy e2e-real-run \
+		KIND_CLUSTER="$(E2E_REAL_CLUSTER)" IMG="$(KIND_IMG)" DEPLOY_CONFIG=config/default
+
+.PHONY: e2e-real-load
+e2e-real-load: kind docker-build docker-build-router ## Build and load the operator, router and curl images make e2e-real needs into the kind cluster.
+	echo "FROM $(E2E_CURL_IMAGE)" | $(CONTAINER_TOOL) build -t "$(E2E_CURL_LOCAL_IMAGE)" -
+	"$(KIND)" load docker-image --name "$(KIND_CLUSTER)" "$(IMG)" "$(ROUTER_IMG)" "$(E2E_CURL_LOCAL_IMAGE)"
+
+.PHONY: e2e-real-run
+e2e-real-run: chainsaw ## Run the tests in test/e2e-real against the kind cluster in the current kubeconfig, with the operator deployed.
+	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-controller-manager --timeout 120s
+	"$(KUBECTL)" -n hafen-system rollout status deployment/hafen-router --timeout 120s
+	CURL_IMAGE="$(E2E_CURL_LOCAL_IMAGE)" "$(CHAINSAW)" test --no-color --config test/e2e-real/.chainsaw.yaml test/e2e-real
+
 ##@ Dependencies
 
 ## Location to install dependencies to

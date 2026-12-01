@@ -38,6 +38,22 @@ make e2e-run        # run the tests against an existing kind cluster with the op
 
 The e2e tests use the mock runtime, so they need no GPU and download no model.
 
+### Real engine test (local only)
+
+```bash
+make e2e-real            # run test/e2e-real on a fresh "hafen-e2e-real" cluster, then delete it
+E2E_KEEP=1 make e2e-real # keep the cluster afterwards
+```
+
+`make e2e-real` deploys Qwen/Qwen3-0.6B on vLLM CPU, lets the operator download the weights into the cache PVC, sends a real chat completion through the router, then replaces the pod and checks it reuses the cached weights. It does not run in CI.
+
+It needs:
+
+- Docker with at least 8 GiB of memory; the vLLM pod requests 6 GiB.
+- About 15 GiB of free disk for the vLLM CPU image (`vllm/vllm-openai-cpu:v0.34.0`, about 1.3 GB compressed on arm64, 1.8 GB on amd64) and the 1.5 GB model.
+- Network access to Docker Hub and Hugging Face. The model is not gated, so no token is needed.
+- Time: 10 to 30 minutes, mostly image pull, download and loading the model on CPU.
+
 ## Making a change
 
 1. Create a branch from `main`, named `<type>/<issue-number>-<short-slug>`, for example `feat/12-scale-to-zero`.

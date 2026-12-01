@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qwen3-cpu-stable
+status:
+  readyReplicas: 1
+---
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: qwen3-cpu
+status:
+  phase: Ready
+  (conditions[?type == 'Ready']):
+    - status: "True"
