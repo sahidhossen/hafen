@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func newTestServer(t *testing.T, mutate func(*Config)) (*Server, *logRecorder) {
+func newTestServer(t *testing.T, mutate func(*Config), opts ...Option) (*Server, *logRecorder) {
 	t.Helper()
 	cfg := DefaultConfig()
 	cfg.OutputTokens = 3
@@ -23,7 +23,10 @@ func newTestServer(t *testing.T, mutate func(*Config)) (*Server, *logRecorder) {
 		mutate(&cfg)
 	}
 	rec := &logRecorder{}
-	s := New(cfg, slog.New(rec))
+	s, err := New(cfg, slog.New(rec), opts...)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
 	s.SetReady(true)
 	return s, rec
 }
@@ -456,7 +459,7 @@ func TestGenerateStopsOnCancelledContext(t *testing.T) {
 		s, _ := newTestServer(t, func(c *Config) { c.TokensPerSecond = tps })
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if _, err := s.generate(ctx, 100, nil); !errors.Is(err, context.Canceled) {
+		if _, err := s.generate(ctx, generation{tokens: 100}, nil); !errors.Is(err, context.Canceled) {
 			t.Errorf("tps=%v: got %v, want context.Canceled", tps, err)
 		}
 	}
@@ -466,7 +469,7 @@ func TestGenerateStopsOnEmitError(t *testing.T) {
 	s, _ := newTestServer(t, nil)
 	boom := errors.New("boom")
 	calls := 0
-	_, err := s.generate(context.Background(), 10, func(string) error {
+	_, err := s.generate(context.Background(), generation{tokens: 10}, func(string) error {
 		calls++
 		return boom
 	})

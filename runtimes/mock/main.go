@@ -39,7 +39,10 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	srv := server.New(cfg, log)
+	srv, err := server.New(cfg, log)
+	if err != nil {
+		return err
+	}
 	httpServer := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -54,9 +57,11 @@ func run(log *slog.Logger) error {
 	go func() { serveErr <- httpServer.Serve(ln) }()
 
 	srv.SetReady(true)
-	log.Info("mock server ready",
+	log.Info("mock server listening",
 		"port", cfg.Port, "model", cfg.ModelName,
-		"outputTokens", cfg.OutputTokens, "tokensPerSecond", cfg.TokensPerSecond)
+		"outputTokens", cfg.OutputTokens, "tokensPerSecond", cfg.TokensPerSecond,
+		"ttft", cfg.TTFT, "errorRate", cfg.ErrorRate, "maxConcurrency", cfg.MaxConcurrency,
+		"kvCachePerRequest", cfg.KVCachePerRequest, "startupDelay", cfg.StartupDelay)
 
 	select {
 	case err := <-serveErr:
