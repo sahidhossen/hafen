@@ -225,7 +225,9 @@ hafen_router_requests_total{code="503",model="cold",namespace="a",version="stabl
 	var err error
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err = testutil.GatherAndCompare(reg, strings.NewReader(want)); err == nil || time.Now().After(deadline) {
+		err = testutil.GatherAndCompare(reg, strings.NewReader(want),
+			MetricInFlightRequests, MetricPendingRequests, MetricRequestsTotal)
+		if err == nil || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -367,16 +369,37 @@ func TestMetricsForget(t *testing.T) {
 		m.Rejected(r, http.StatusServiceUnavailable)
 	}
 	m.HoldStarted(qwen)
+	// Each version of qwen gets a time to first token, error and fallback
+	// series, which forgetting must remove too.
+	for _, r := range []Route{stable, canary} {
+		m.Started(r)
+		m.FirstToken(r, 10*time.Millisecond)
+		m.Finished(r, http.StatusBadGateway, time.Second)
+		m.Fallback(r, VersionStable)
+	}
+	versioned := map[string]prometheus.Collector{"ttft": m.ttft, "errors": m.errors, "fallbacks": m.fallbacks}
+	expectSeries := func(when string, want int) {
+		t.Helper()
+		for name, c := range versioned {
+			if got := testutil.CollectAndCount(c); got != want {
+				t.Fatalf("got %d %s series %s, want %d", got, name, when, want)
+			}
+		}
+	}
+	expectSeries("before forgetting", 2)
 
 	m.ForgetVersion(qwen, "canary")
+	expectSeries("after forgetting the canary", 1)
 	if got := testutil.CollectAndCount(m.inFlight.vec); got != 2 {
 		t.Fatalf("got %d in flight series after forgetting the canary, want 2", got)
 	}
-	if got := testutil.CollectAndCount(m.requests); got != 2 {
-		t.Fatalf("got %d request series after forgetting the canary, want 2", got)
+	// Stable has a 503 and a 502 series, other a 503 one.
+	if got := testutil.CollectAndCount(m.requests); got != 3 {
+		t.Fatalf("got %d request series after forgetting the canary, want 3", got)
 	}
 
 	m.ForgetModel(qwen)
+	expectSeries("after forgetting the model", 0)
 	// Requests that end after their model is gone must not bring it back.
 	m.Finished(stable, http.StatusOK, time.Second)
 	m.HoldEnded(qwen)

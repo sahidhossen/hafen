@@ -92,7 +92,7 @@ func (o *recordingObserver) Started(r Route) {
 	o.started = append(o.started, r)
 }
 
-func (o *recordingObserver) FirstByte(Route, time.Duration) {}
+func (o *recordingObserver) FirstToken(Route, time.Duration) {}
 
 func (o *recordingObserver) Finished(_ Route, status int, _ time.Duration) {
 	o.mu.Lock()
@@ -101,6 +101,7 @@ func (o *recordingObserver) Finished(_ Route, status int, _ time.Duration) {
 }
 
 func (o *recordingObserver) Rejected(Route, int)              {}
+func (o *recordingObserver) Fallback(Route, string)           {}
 func (o *recordingObserver) HoldStarted(types.NamespacedName) {}
 func (o *recordingObserver) HoldEnded(types.NamespacedName)   {}
 

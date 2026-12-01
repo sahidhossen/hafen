@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,12 +52,17 @@ func StableOnly(Model) string { return VersionStable }
 // version can be recorded without the proxy knowing about them.
 type Observer interface {
 	Started(r Route)
-	// FirstByte is called when the first response body byte is written.
-	FirstByte(r Route, sinceStart time.Duration)
+	// FirstToken is called at most once per request with the time to first
+	// token of a response with a status below 400. See observedWriter for
+	// how it is measured.
+	FirstToken(r Route, sinceStart time.Duration)
 	Finished(r Route, status int, sinceStart time.Duration)
 	// Rejected is called for a routed request the router answers itself,
 	// without proxying it.
 	Rejected(r Route, status int)
+	// Fallback is called when the version picked for a request has no
+	// ready endpoint and the request goes to version to instead.
+	Fallback(picked Route, to string)
 	// HoldStarted and HoldEnded bracket the time a request waits for model
 	// to get a ready endpoint.
 	HoldStarted(model types.NamespacedName)
@@ -66,9 +72,10 @@ type Observer interface {
 type nopObserver struct{}
 
 func (nopObserver) Started(Route)                      {}
-func (nopObserver) FirstByte(Route, time.Duration)     {}
+func (nopObserver) FirstToken(Route, time.Duration)    {}
 func (nopObserver) Finished(Route, int, time.Duration) {}
 func (nopObserver) Rejected(Route, int)                {}
+func (nopObserver) Fallback(Route, string)             {}
 func (nopObserver) HoldStarted(types.NamespacedName)   {}
 func (nopObserver) HoldEnded(types.NamespacedName)     {}
 
@@ -252,8 +259,7 @@ func (rt *Router) serveInference(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	route := Route{Model: model.NamespacedName, Version: rt.cfg.PickVersion(model)}
-	addrs, err := rt.cfg.Directory.Endpoints(ctx, route.Model, route.Version)
+	route, addrs, err := rt.route(ctx, model)
 	if err == nil && len(addrs) == 0 {
 		route, addrs, err = rt.hold(ctx, requested, model, route)
 	}
@@ -273,11 +279,13 @@ func (rt *Router) serveInference(w http.ResponseWriter, r *http.Request) {
 	r.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 
 	start := time.Now()
-	rec := &observedWriter{ResponseWriter: w, status: http.StatusOK, onFirstByte: func() {
-		rt.cfg.Observer.FirstByte(route, time.Since(start))
-	}}
+	rec := &observedWriter{ResponseWriter: w, status: http.StatusOK, start: start,
+		onFirstToken: func(d time.Duration) { rt.cfg.Observer.FirstToken(route, d) }}
 	rt.cfg.Observer.Started(route)
-	defer func() { rt.cfg.Observer.Finished(route, rec.status, time.Since(start)) }()
+	defer func() {
+		rec.finish()
+		rt.cfg.Observer.Finished(route, rec.status, time.Since(start))
+	}()
 
 	target := &url.URL{Scheme: "http", Host: addr}
 	rt.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(ctx, targetKey{}, target)))
@@ -322,8 +330,8 @@ func (rt *Router) hold(ctx context.Context, requested string, m Model, route Rou
 		if err != nil {
 			return route, nil, err
 		}
-		route = Route{Model: m.NamespacedName, Version: rt.cfg.PickVersion(m)}
-		addrs, err := rt.cfg.Directory.Endpoints(ctx, route.Model, route.Version)
+		var addrs []string
+		route, addrs, err = rt.route(ctx, m)
 		if err != nil || len(addrs) > 0 {
 			if err == nil {
 				rt.cfg.Log.V(1).Info("Released held request", "model", route.Model, "version", route.Version,
@@ -341,6 +349,28 @@ func (rt *Router) hold(ctx context.Context, requested string, m Model, route Rou
 			return route, nil, errDraining
 		}
 	}
+}
+
+// route picks the version of m for one request and returns its ready
+// endpoints. When the picked version has none, it falls back to the other
+// version if that one has some. No endpoints for either means the request has
+// to be held.
+func (rt *Router) route(ctx context.Context, m Model) (Route, []string, error) {
+	route := Route{Model: m.NamespacedName, Version: rt.cfg.PickVersion(m)}
+	addrs, err := rt.cfg.Directory.Endpoints(ctx, route.Model, route.Version)
+	if err != nil || len(addrs) > 0 {
+		return route, addrs, err
+	}
+	other, ok := fallbackVersion(m, route.Version)
+	if !ok {
+		return route, nil, nil
+	}
+	alt, err := rt.cfg.Directory.Endpoints(ctx, route.Model, other)
+	if err != nil || len(alt) == 0 {
+		return route, nil, err
+	}
+	rt.cfg.Observer.Fallback(route, other)
+	return Route{Model: route.Model, Version: other}, alt, nil
 }
 
 func (rt *Router) holdError(w http.ResponseWriter, r *http.Request, route Route, requested string, err error) {
@@ -424,29 +454,77 @@ func (rt *Router) writeError(w http.ResponseWriter, status int, msg, param, code
 	}
 }
 
-// observedWriter records the response status and the first body write.
+// observedWriter records the response status and the time to first token,
+// measured from start, the moment the request is sent upstream. For a
+// server-sent event stream that is the first event carrying generated output,
+// or the first body byte when none is found within maxTTFTScanBytes or before
+// the stream ends. For any other response it is the time to the response
+// headers, which for a non-streaming completion includes the whole
+// generation. Error responses are not timed: a failing version often answers
+// fast, which would make it look better, and errors are counted on their own.
 type observedWriter struct {
 	http.ResponseWriter
-	status      int
-	wroteHeader bool
-	wroteBody   bool
-	onFirstByte func()
+	status       int
+	wroteHeader  bool
+	start        time.Time
+	onFirstToken func(time.Duration)
+
+	timed     bool
+	stream    *sseTokenScanner
+	firstByte time.Duration
 }
 
 func (o *observedWriter) WriteHeader(code int) {
-	if !o.wroteHeader {
+	// Informational responses come before the real one.
+	if !o.wroteHeader && code >= http.StatusOK {
 		o.status, o.wroteHeader = code, true
+		switch {
+		case code >= http.StatusBadRequest:
+			o.timed = true
+		case strings.HasPrefix(o.Header().Get("Content-Type"), "text/event-stream"):
+			o.stream = newSSETokenScanner(maxTTFTScanBytes)
+			o.firstByte = -1
+		default:
+			o.observe(time.Since(o.start))
+		}
 	}
 	o.ResponseWriter.WriteHeader(code)
 }
 
 func (o *observedWriter) Write(b []byte) (int, error) {
-	o.wroteHeader = true
-	if !o.wroteBody && len(b) > 0 {
-		o.wroteBody = true
-		o.onFirstByte()
+	if !o.wroteHeader {
+		o.WriteHeader(http.StatusOK)
+	}
+	if o.stream != nil && !o.timed && len(b) > 0 {
+		now := time.Since(o.start)
+		if o.firstByte < 0 {
+			o.firstByte = now
+		}
+		switch found, exhausted := o.stream.feed(b); {
+		case found:
+			o.observe(now)
+		case exhausted:
+			o.observe(o.firstByte)
+		}
 	}
 	return o.ResponseWriter.Write(b)
+}
+
+// finish times a stream that ended without generated output at its first
+// byte.
+func (o *observedWriter) finish() {
+	if o.stream != nil && !o.timed && o.firstByte >= 0 {
+		o.observe(o.firstByte)
+	}
+}
+
+func (o *observedWriter) observe(d time.Duration) {
+	if o.timed {
+		return
+	}
+	o.timed = true
+	o.stream = nil
+	o.onFirstToken(d)
 }
 
 // Unwrap lets http.ResponseController reach Flush on the real writer, which

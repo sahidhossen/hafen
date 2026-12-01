@@ -113,6 +113,7 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64, maxPending int) err
 	var ready atomic.Bool
 	rt, err := router.New(router.Config{
 		Directory:          &router.CacheDirectory{Reader: mgr.GetCache()},
+		PickVersion:        router.WeightedPicker(nil),
 		Observer:           metrics,
 		MaxBodyBytes:       maxBodyBytes,
 		MaxPendingPerModel: maxPending,
