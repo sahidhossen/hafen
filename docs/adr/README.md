@@ -14,6 +14,7 @@ Each file records one decision, why it was made and what it costs. See [0001](00
 | [0008](0008-runtime-contract.md) | Runtime contract for vLLM and custom servers | Accepted |
 | [0009](0009-per-model-weight-cache-pvc.md) | Per-model PVC as the weight cache | Accepted |
 | [0010](0010-testing-strategy.md) | Testing with envtest, a mock runtime and kind with Chainsaw | Accepted |
+| [0011](0011-fractional-limits-as-integer-percent.md) | Fractional limits as integer percentages | Accepted |
 
 ## Writing a new ADR
 
