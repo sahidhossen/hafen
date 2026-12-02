@@ -216,9 +216,11 @@ func canaryCondition(md *servingv1alpha1.ModelDeployment, a *servingv1alpha1.Ana
 }
 
 // isTransient reports whether err is likely to clear on its own when the
-// reconcile is retried.
+// reconcile is retried. AlreadyExists and Conflict come from a reconcile that
+// raced the informer cache, and the next pass reads the newer object.
 func isTransient(err error) bool {
-	return apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) || apierrors.IsTooManyRequests(err) ||
+	return apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err) ||
+		apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) || apierrors.IsTooManyRequests(err) ||
 		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) || apierrors.IsUnexpectedServerError(err) ||
 		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }

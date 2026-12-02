@@ -36,6 +36,17 @@ func TestIsTransient(t *testing.T) {
 		{name: "internal", err: apierrors.NewInternalError(fmt.Errorf("backend")), want: true},
 		{name: "service unavailable", err: apierrors.NewServiceUnavailable("offline"), want: true},
 		{name: "deadline", err: context.DeadlineExceeded, want: true},
+		{
+			name: "already exists",
+			err:  apierrors.NewAlreadyExists(schema.GroupResource{Group: "apps", Resource: "deployments"}, "name"),
+			want: true,
+		},
+		{
+			name: "conflict",
+			err: fmt.Errorf("update status: %w", apierrors.NewConflict(
+				schema.GroupResource{Group: "serving.hafen.dev", Resource: "modeldeployments"}, "name", fmt.Errorf("stale"))),
+			want: true,
+		},
 		{name: "wrapped", err: fmt.Errorf("retry: %w", apierrors.NewTooManyRequests("busy", 1)), want: true},
 		{
 			name: "validation",
