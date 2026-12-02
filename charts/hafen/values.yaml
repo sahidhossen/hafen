@@ -83,6 +83,10 @@ router:
   # -- The largest request body the proxy accepts, in bytes (--max-body-bytes).
   maxBodyBytes: 10485760
 
+  # -- How long the proxy waits for a request body before it answers 408
+  # (--body-read-timeout).
+  bodyReadTimeout: 30s
+
   # -- The most requests held for one model while it scales up from zero.
   # Further requests get 503 (--max-pending-per-model).
   maxPendingPerModel: 1000

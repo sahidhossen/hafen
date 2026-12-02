@@ -29,6 +29,7 @@ kubectl apply --server-side -f charts/hafen/crds/
 | `router.image.tag` | chart `appVersion` | Router image tag. |
 | `router.replicas` | `2` | |
 | `router.maxBodyBytes` | `10485760` | `--max-body-bytes` |
+| `router.bodyReadTimeout` | `30s` | `--body-read-timeout`: how long a request body may take before the proxy answers 408. |
 | `router.maxPendingPerModel` | `1000` | `--max-pending-per-model`: requests held per model while it scales up from zero. |
 | `router.metricsPort` | `9090` | Router `/metrics` port, also passed to the operator. |
 | `router.extraArgs` | `[]` | More router flags. |

@@ -51,6 +51,7 @@ spec:
             - --listen-address=:8080
             - --metrics-bind-address=:{{ .Values.router.metricsPort }}
             - --max-body-bytes={{ int64 .Values.router.maxBodyBytes }}
+            - --body-read-timeout={{ .Values.router.bodyReadTimeout }}
             - --max-pending-per-model={{ int .Values.router.maxPendingPerModel }}
             {{- with .Values.router.extraArgs }}
             {{- toYaml . | nindent 12 }}
