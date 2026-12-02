@@ -4,7 +4,7 @@ Hafen is a Kubernetes operator for serving open LLMs on your own cluster. You de
 
 Documentation: https://sahidhossen.github.io/hafen/
 
-> **Status: pre-1.0.** The API is `v1alpha1` and can change. Images and the Helm chart are not published yet and come with v0.1.0. Until then, build from source as shown in [getting started](docs/getting-started.md).
+> **Status: alpha.** The latest release is [v0.1.0](https://github.com/sahidhossen/hafen/releases/tag/v0.1.0). The API is `v1alpha1` and can change before v1.
 
 ## Why
 
@@ -37,9 +37,20 @@ flowchart LR
 
 The operator scrapes pod metrics itself. It does not need Prometheus. See [architecture](docs/architecture.md) for the request path and control path.
 
+## Install
+
+Needs Kubernetes 1.30 or later and Helm.
+
+```bash
+helm install hafen oci://ghcr.io/sahidhossen/charts/hafen --version 0.1.0 \
+  --namespace hafen-system --create-namespace
+```
+
+Then deploy a model with a `ModelDeployment`; [getting started](docs/getting-started.md) walks through one.
+
 ## Quick start
 
-You need Docker, kubectl, Helm and make. The guide uses a mock runtime, so there is no GPU and no model download.
+To try Hafen on a laptop with no GPU, run it on kind from a checkout with the mock runtime. You need Docker, kubectl, Helm and make; there is no model download.
 
 ```bash
 make kind-up

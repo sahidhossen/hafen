@@ -2,7 +2,7 @@
 
 This guide takes you from nothing to a first request on a local kind cluster in a few minutes. It uses Hafen's mock runtime, so it needs no GPU and downloads no model. The mock answers like vLLM and returns filler text.
 
-Published images and the Helm chart come with v0.1.0. Until then you build the images and install the chart from a checkout of this repository.
+The mock runtime is test tooling and is not published, so this guide builds the images and installs the chart from a checkout of this repository. To install the published release instead, see [Installing a release](#installing-a-release).
 
 ## What you need
 
@@ -171,9 +171,11 @@ Add `spec.rollout.canary` to send a share of traffic to a new model version. Haf
 
 ## Installing a release
 
-After v0.1.0, install the published chart instead of the local one. Image and chart locations are in [releasing](releasing.md):
+Install the published chart instead of the local one. It pulls the operator and router images from GHCR. Image and chart locations are in [releasing](releasing.md):
 
 ```bash
-helm install hafen oci://ghcr.io/sahidhossen/charts/hafen --version X.Y.Z \
+helm install hafen oci://ghcr.io/sahidhossen/charts/hafen --version 0.1.0 \
   --namespace hafen-system --create-namespace
 ```
+
+The published chart downloads model weights from Hugging Face before each model starts. The mock model has no weights to download, so to run it on a release install add `--set operator.weightDownloaderImage=""` and load the mock image yourself as above.

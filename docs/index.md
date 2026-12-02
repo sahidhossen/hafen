@@ -17,7 +17,7 @@ Serve open LLMs on your own Kubernetes cluster. Describe a model in one `ModelDe
 </div>
 
 !!! note "Status: alpha"
-    The API is `v1alpha1` and can change. GPU serving is implemented but has not been tested on real GPU hardware yet. The [benchmark](benchmark.md) is simulated. Images and the Helm chart are not published yet and come with v0.1.0. Until then, build from source as shown in [getting started](getting-started.md).
+    The API is `v1alpha1` and can change. GPU serving is implemented but has not been tested on real GPU hardware yet. The [benchmark](benchmark.md) is simulated. The latest release is [v0.1.0](https://github.com/sahidhossen/hafen/releases/tag/v0.1.0).
 
 ## The problem
 
@@ -74,9 +74,18 @@ The operator scrapes pod metrics itself. It does not need Prometheus. See [archi
 
 </div>
 
-## Quick start
+## Install
 
-You need Docker, kubectl, Helm and make. The guide uses a mock runtime, so there is no GPU and no model download.
+Needs Kubernetes 1.30 or later and Helm.
+
+```bash
+helm install hafen oci://ghcr.io/sahidhossen/charts/hafen --version 0.1.0 \
+  --namespace hafen-system --create-namespace
+```
+
+## Try it on a laptop
+
+No GPU and no model download: run Hafen on kind from a checkout with the mock runtime. You need Docker, kubectl, Helm and make.
 
 ```bash
 make kind-up
