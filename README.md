@@ -5,6 +5,7 @@
 [![Docs](https://img.shields.io/badge/docs-sahidhossen.github.io%2Fhafen-blue)](https://sahidhossen.github.io/hafen/)
 [![License](https://img.shields.io/github/license/sahidhossen/hafen)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/sahidhossen/hafen)](go.mod)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/hafen)](https://artifacthub.io/packages/helm/hafen/hafen)
 
 Hafen is a Kubernetes operator for serving open LLMs on your own cluster. You describe a model in one `ModelDeployment` resource. Hafen runs it, scales it on queue depth and KV cache usage, gives it one OpenAI-compatible endpoint, and rolls out new versions as canaries with automatic rollback.
 
