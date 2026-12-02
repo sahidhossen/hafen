@@ -119,14 +119,14 @@ Hafen exposes metrics in Prometheus format from the operator and the router. Pro
 
 ## Compared with other tools
 
-This is a short summary. Each project moves fast, so check its documentation.
+A short summary, checked against each project's documentation on 2 December 2026 ([KServe autoscaling](https://kserve.github.io/website/docs/model-serving/generative-inference/autoscaling), [KServe canary](https://kserve.github.io/website/docs/model-serving/predictive-inference/rollout-strategies/canary), [KubeAI autoscaling](https://www.kubeai.org/concepts/autoscaling/)). Each project moves fast, so check the current docs.
 
 | | Hafen | KServe | KubeAI | Plain HPA |
 | --- | --- | --- | --- | --- |
 | Scope | LLM serving | Many model types, not only LLMs | LLM serving | Any workload |
-| LLM-aware scaling (queue depth, KV cache) | Built in | Not built in | Not built in | Not built in. Custom metrics need a metrics adapter |
-| Scale to zero with held requests | Built in | Not built in | Built in | Not by default |
-| Canary with automatic rollback | Built in | Not built in. Canary traffic split is available | Not built in | Not built in |
+| Scaling signal | Waiting requests and KV cache usage, read from the model server | Request concurrency (serverless mode). LLM metrics such as vLLM's through KEDA and Prometheus, configured by you | Active requests per replica, counted in its proxy. Not KV cache | CPU or memory. Custom metrics need a metrics adapter |
+| Scale to zero | Built in, requests held while a pod starts | In serverless mode (Knative), or with KEDA in standard mode | Built in, requests held while a pod starts | Not by default |
+| Canary rollouts | Built in, promoted or rolled back automatically on latency and error rate | Traffic split in serverless mode. Promotion and rollback are steps you run | Not built in | Not built in |
 | Needs a service mesh or gateway | No | Depends on the install mode | No | No |
 | Model server | vLLM and custom runtimes | Many | vLLM and others | Any |
 
