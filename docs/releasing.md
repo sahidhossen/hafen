@@ -4,7 +4,7 @@ A release is a `vX.Y.Z` tag. Pushing the tag runs `.github/workflows/release.yml
 
 ## Steps
 
-1. Set `version` and `appVersion` in `charts/hafen/Chart.yaml` to `X.Y.Z` and merge that change to `main`.
+1. Set `version` and `appVersion` in `charts/hafen/Chart.yaml` to `X.Y.Z`, write the release notes in `docs/release-notes/vX.Y.Z.md`, move the `Unreleased` entries in `CHANGELOG.md` under `X.Y.Z` with the date, and merge that change to `main`.
 2. Wait until CI on `main` is green for that merge commit. Tag only after it passes.
 3. Tag the merge commit and push the tag:
 
@@ -25,7 +25,7 @@ A release is a `vX.Y.Z` tag. Pushing the tag runs `.github/workflows/release.yml
    - `ghcr.io/sahidhossen/hafen-operator`
    - `ghcr.io/sahidhossen/hafen-router`
 3. Lints and packages the chart, then pushes it to `oci://ghcr.io/sahidhossen/charts` (`hafen`, version `X.Y.Z`).
-4. Creates a GitHub release for the tag with generated notes and the chart `.tgz` attached.
+4. Creates a GitHub release for the tag with the chart `.tgz` attached. Its text is `docs/release-notes/vX.Y.Z.md`; without that file GitHub generates notes from the merged pull requests.
 
 The mock runtime and load tester images are test tooling and are not released.
 
