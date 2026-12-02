@@ -81,6 +81,7 @@ type Target struct {
 	waiting  int64
 	perPod   int64
 	kvWant   int64
+	loading  int32
 	kv       float64
 	maxKV    int32
 	min, max int32
@@ -92,7 +93,9 @@ type Target struct {
 // When any pod's KV cache is above MaxKVCacheUsagePercent the target is at
 // least one more than the current replica count, not Base plus one: adding a
 // replica means one more than is running, so full caches never shrink the
-// fleet even when the queue is empty.
+// fleet even when the queue is empty. While any pod is still loading the KV
+// cache rule holds at the current count instead: the full caches belong to
+// the ready pods, and the loading pod is the replica already added for them.
 //
 // Only waiting requests count towards the base, not running ones: running
 // requests are already being served, and a pod that keeps up with its load
@@ -113,7 +116,12 @@ func ComputeTarget(p Policy, s Signals) Target {
 	}
 	want := t.Base
 	if t.KVCachePressure {
-		t.kvWant = int64(max(s.Replicas, 0)) + 1
+		t.kvWant = int64(max(s.Replicas, 0))
+		if s.ReadyReplicas >= s.Replicas {
+			t.kvWant++
+		} else {
+			t.loading = s.Replicas - max(s.ReadyReplicas, 0)
+		}
 		want = max(want, t.kvWant)
 	}
 	clamped := min(max(want, int64(minR)), int64(maxR))
@@ -128,6 +136,9 @@ func (t Target) String() string {
 	msg := fmt.Sprintf("queue depth %d over target %d needs %d", t.waiting, t.perPod, t.Base)
 	if t.KVCachePressure {
 		msg += fmt.Sprintf(", kv cache %.0f%% > %d%% needs %d", t.kv, t.maxKV, t.kvWant)
+		if t.loading > 0 {
+			msg += fmt.Sprintf(" while %d pods load", t.loading)
+		}
 	}
 	if t.Clamped {
 		msg += fmt.Sprintf(", clamped to [%d, %d]", t.min, t.max)
