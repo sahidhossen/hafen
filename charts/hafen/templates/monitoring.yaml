@@ -12,8 +12,12 @@ metadata:
     {{- end }}
 spec:
   endpoints:
+    # The model metrics carry the namespace of the ModelDeployment. Without
+    # honorLabels Prometheus renames it to exported_namespace and sets the
+    # operator namespace instead.
     - path: /metrics
       port: https
+      honorLabels: true
       scheme: https
       interval: {{ .Values.serviceMonitor.interval }}
       bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
@@ -40,6 +44,7 @@ spec:
   podMetricsEndpoints:
     - path: /metrics
       port: metrics
+      honorLabels: true
       interval: {{ .Values.serviceMonitor.interval }}
   selector:
     matchLabels:

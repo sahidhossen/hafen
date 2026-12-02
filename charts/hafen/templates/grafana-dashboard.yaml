@@ -1,0 +1,19 @@
+{{- with .Values.grafana.dashboard }}
+{{- if .enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hafen.fullname" $ }}-grafana-dashboard
+  namespace: {{ .namespace | default $.Release.Namespace }}
+  labels:
+    {{- include "hafen.labels" $ | nindent 4 }}
+    {{ .labelKey }}: {{ .labelValue | quote }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  hafen.json: |-
+    {{- $.Files.Get "files/dashboards/hafen.json" | nindent 4 }}
+{{- end }}
+{{- end }}

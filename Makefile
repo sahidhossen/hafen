@@ -352,7 +352,9 @@ HELM_TEST_MODEL_NAMESPACE ?= hafen-helm-test
 helm-lint: helm ## Lint the chart with the default values and the kind test values.
 	"$(HELM)" lint --strict charts/hafen
 	"$(HELM)" lint --strict charts/hafen -f test/helm/values-kind.yaml \
-		--set serviceMonitor.enabled=true --set networkPolicy.enabled=true
+		--set serviceMonitor.enabled=true --set networkPolicy.enabled=true \
+		--set grafana.dashboard.enabled=true --set grafana.dashboard.namespace=monitoring \
+		--set grafana.dashboard.annotations.grafana_folder=Hafen
 	@# Names, the router Service and its selector follow the release, so render
 	@# a release that is not called hafen in another namespace too.
 	"$(HELM)" template foo charts/hafen -n bar > /dev/null

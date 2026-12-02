@@ -145,6 +145,22 @@ serviceMonitor:
   operatorTlsConfig:
     insecureSkipVerify: true
 
+grafana:
+  dashboard:
+    # -- Creates a ConfigMap with the Hafen Grafana dashboard for the Grafana
+    # sidecar to load. The dashboard reads the metrics the serviceMonitor
+    # objects scrape.
+    enabled: false
+    # -- Namespace of the ConfigMap. Defaults to the release namespace; set it
+    # when the sidecar only watches the Grafana namespace.
+    namespace: ""
+    # -- Label the Grafana sidecar selects dashboard ConfigMaps by.
+    labelKey: grafana_dashboard
+    # -- Value of labelKey.
+    labelValue: "1"
+    # -- Annotations, for example grafana_folder to pick the sidecar folder.
+    annotations: {}
+
 networkPolicy:
   # -- Allows ingress to the operator metrics port only from namespaces that
   # match namespaceSelector.

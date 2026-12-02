@@ -39,6 +39,10 @@ kubectl apply --server-side -f charts/hafen/crds/
 | `userRoles.enabled` | `true` | Admin, editor and viewer ClusterRoles for `ModelDeployment`. |
 | `serviceMonitor.enabled` | `false` | ServiceMonitor for the operator and PodMonitor for the router. Needs the Prometheus Operator CRDs. The metrics are listed in [docs/metrics.md](../../docs/metrics.md). |
 | `serviceMonitor.labels` | `{}` | Labels your Prometheus selects monitors by. |
+| `grafana.dashboard.enabled` | `false` | ConfigMap with the Grafana dashboard from `files/dashboards/hafen.json`, for the Grafana sidecar. See [docs/metrics.md](../../docs/metrics.md#grafana-dashboard). |
+| `grafana.dashboard.namespace` | release namespace | Namespace of the dashboard ConfigMap, for a sidecar that only watches the Grafana namespace. |
+| `grafana.dashboard.labelKey` / `.labelValue` | `grafana_dashboard` / `"1"` | Label the Grafana sidecar selects dashboards by. |
+| `grafana.dashboard.annotations` | `{}` | For example `grafana_folder: Hafen`. |
 | `networkPolicy.enabled` | `false` | Allows ingress to the operator metrics port only from namespaces matching `networkPolicy.namespaceSelector`. |
 
 Every component also takes `podAnnotations`, `podLabels`, `nodeSelector`, `tolerations`, `affinity` and `serviceAccount.name`/`.annotations`. `imagePullSecrets`, `nameOverride` and `fullnameOverride` apply to the whole release.

@@ -3,6 +3,9 @@
 The operator and the router expose Prometheus metrics on `/metrics`. Set
 `serviceMonitor.enabled=true` in the Helm chart to have the Prometheus Operator
 scrape both (a ServiceMonitor for the operator, a PodMonitor for the router).
+Both set `honorLabels`, so the `namespace` label stays the ModelDeployment's
+namespace instead of the operator's. If you scrape with your own config, do the
+same.
 
 Every metric has the labels `namespace` and `model`, the ModelDeployment name.
 Metrics per version also have `version`, which is `stable` or `canary`. A
@@ -82,3 +85,29 @@ histogram_quantile(0.95, sum by (le, model, version) (
 
 Both processes also expose the standard Go and process metrics, and the
 operator the controller-runtime metrics.
+
+## Grafana dashboard
+
+The chart ships a Grafana dashboard in
+[`charts/hafen/files/dashboards/hafen.json`](../charts/hafen/files/dashboards/hafen.json).
+It has one row per model with replicas, waiting requests, KV cache usage,
+tokens per second, TTFT, error ratio, router request rate and in-flight
+requests, the last cold start and the cost estimate. Legends split the stable
+and canary versions. The cost panels show "No GPU price set" until
+`gpuPricePerHour` is set.
+
+With the Grafana sidecar (for example from kube-prometheus-stack), let the
+chart create a ConfigMap the sidecar loads:
+
+```bash
+helm upgrade --install hafen charts/hafen -n hafen-system \
+  --set serviceMonitor.enabled=true \
+  --set grafana.dashboard.enabled=true \
+  --set grafana.dashboard.namespace=monitoring
+```
+
+The ConfigMap has the label `grafana_dashboard: "1"`; change it with
+`grafana.dashboard.labelKey` and `grafana.dashboard.labelValue`, and pick a
+folder with an annotation such as `grafana.dashboard.annotations.grafana_folder`.
+Without the sidecar, import the JSON by hand in Grafana under Dashboards >
+New > Import and pick your Prometheus data source.
