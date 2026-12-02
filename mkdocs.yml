@@ -87,6 +87,7 @@ nav:
   - Reference:
       - CRD reference: crd-reference.md
       - Helm chart values: reference/helm-values.md
+  - Benchmark: benchmark.md
   - Project:
       - Architecture decisions:
           - Index: adr/README.md
@@ -104,6 +105,7 @@ nav:
           - "0012 Served model name": adr/0012-served-model-name-for-custom-runtimes.md
           - "0013 Status-only promotion": adr/0013-status-only-promotion.md
           - "0014 Weight download init container": adr/0014-weight-download-init-container.md
+          - "0015 No hardware GPU benchmark for v0.1": adr/0015-no-hardware-gpu-benchmark-for-v0-1.md
       - Releasing: releasing.md
       - Contributing: project/CONTRIBUTING.md
       - Security: project/SECURITY.md
