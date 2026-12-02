@@ -1,0 +1,16 @@
+{
+  "kind_node_image": "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5",
+  "mock_env": "MOCK_MODEL_NAME=bench-llm MOCK_MAX_CONCURRENCY=4 MOCK_TTFT=500ms MOCK_TOKENS_PER_SECOND=25 MOCK_OUTPUT_TOKENS=256 MOCK_STARTUP_DELAY=25s",
+  "max_replicas": "4",
+  "scale_down_delay": "1m",
+  "burst_concurrency": "24",
+  "burst_length": "90s",
+  "burst_idle": "3m",
+  "idle_concurrency": "0",
+  "duration": "6m",
+  "max_tokens": "128",
+  "observe_after": "3m",
+  "sample_interval": "5",
+  "commit": "b813ef13f98404bef33dd06a3851d21c046c55ea",
+  "started": "2026-12-02T12:56:33Z"
+}

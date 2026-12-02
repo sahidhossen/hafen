@@ -88,8 +88,12 @@ lint: golangci-lint ## Run golangci-lint linter
 	"$(GOLANGCI_LINT)" run
 
 .PHONY: bench-lint
-bench-lint: ## Check the GPU benchmark scripts with shellcheck (set SHELLCHECK if it is not on PATH).
-	"$(SHELLCHECK)" -x bench/gpu/*.sh
+bench-lint: ## Check the benchmark scripts with shellcheck (set SHELLCHECK if it is not on PATH).
+	"$(SHELLCHECK)" -x bench/gpu/*.sh bench/sim/*.sh
+
+.PHONY: bench-sim
+bench-sim: kind ## Run the simulated benchmark (Hafen vs a CPU HPA, mock runtime) on its own kind cluster, about 30 minutes.
+	KIND="$(KIND)" KIND_NODE_IMAGE="$(KIND_NODE_IMAGE)" bench/sim/run.sh
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes

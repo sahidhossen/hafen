@@ -124,6 +124,7 @@ Hafen is built for small teams running 1 to 8 GPUs who want something they can i
 | [Runtime contract](docs/runtime-contract.md) | Run your own model server |
 | [CRD reference](docs/crd-reference.md) | Every `ModelDeployment` field |
 | [Metrics](docs/metrics.md) | Prometheus metrics and the Grafana dashboard |
+| [Benchmark](docs/benchmark.md) | Hafen vs a CPU HPA under bursty load (simulated) |
 | [Helm chart](charts/hafen/README.md) | Chart values |
 | [TEI embeddings example](examples/tei-embeddings/README.md) | A non-vLLM runtime |
 | [Coding agent demo](docs/demo-coding-agent.md) | Point a coding agent at Hafen |

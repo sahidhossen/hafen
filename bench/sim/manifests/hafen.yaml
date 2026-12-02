@@ -1,0 +1,32 @@
+# Hafen setup: one ModelDeployment running the simulated GPU server as a
+# custom runtime behind the Hafen router. It scales on the queue depth the
+# mock reports and scales to zero when idle.
+#
+# The image, memory and replica limit must stay the same as in baseline.yaml;
+# bench_test.go checks it.
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: bench-llm
+spec:
+  runtime: custom
+  model:
+    # The mock loads no weights; the source only names the cache directory.
+    source: hf://hafen/mock
+  engine:
+    image: hafen-mock-sim:bench
+    port: 8000
+    healthPath: /health
+    queueDepthMetric: vllm:num_requests_waiting
+  resources:
+    gpu: 0
+    memory: 128Mi
+  cache:
+    size: 1Gi
+  scaling:
+    minReplicas: 0
+    maxReplicas: 4
+    targetQueueDepth: 4
+    maxKvCacheUsagePercent: 80
+    scaleToZeroAfter: 1m
+    coldStartTimeout: 5m

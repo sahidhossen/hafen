@@ -43,3 +43,6 @@ bench/gpu/results/
 
 # Documentation site build
 site/
+
+# Simulated benchmark results; the summary cited in the docs lives in docs/benchmark/
+bench/sim/results/
