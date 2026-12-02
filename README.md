@@ -119,7 +119,7 @@ Hafen exposes metrics in Prometheus format from the operator and the router. Pro
 
 ## When to use Hafen
 
-Hafen is built for small teams running 1 to 8 GPUs who want LLM serving they can install in minutes and read in an afternoon. It serves one model per pod on one node. Serving very large models split across many nodes, or model types other than LLMs, is out of scope.
+Hafen is built for small teams running a handful of GPUs who want LLM serving they can install in minutes and read in an afternoon. It has been tested at small scale. It serves one model per pod on one node. Serving very large models split across many nodes, or model types other than LLMs, is out of scope.
 
 ## Documentation
 
