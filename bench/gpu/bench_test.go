@@ -250,7 +250,8 @@ func fakeTools(t *testing.T) (env []string, callLog string) {
 echo "scw $*" >>"` + callLog + `"
 case "$1 $2 $3" in
 "instance server create") echo '{"id":"srv-1","commercial_type":"L4-1-24G","public_ip":{"address":"192.0.2.10"}}' ;;
-"instance server list") echo '[{"id":"srv-9","name":"hafen-bench-other","state":"running"},{"id":"srv-8","name":"hafen-bench","state":"running"}]' ;;
+"instance server list") echo '[{"id":"srv-9","name":"hafen-bench-other","state":"running"},'\
+'{"id":"srv-8","name":"hafen-bench","state":"running"}]' ;;
 esac
 `
 	ssh := `#!/usr/bin/env bash
