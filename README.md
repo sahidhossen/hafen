@@ -117,24 +117,9 @@ spec:
 
 Hafen exposes metrics in Prometheus format from the operator and the router. Prometheus and Grafana are optional, and the operator never depends on them. The chart can create a ServiceMonitor and PodMonitor (`serviceMonitor.enabled`), and a Grafana dashboard ships in the chart. See [docs/metrics.md](docs/metrics.md).
 
-## Compared with other tools
+## When to use Hafen
 
-A short summary, checked against each project's documentation on 2 December 2026 ([KServe autoscaling](https://kserve.github.io/website/docs/model-serving/generative-inference/autoscaling), [KServe canary](https://kserve.github.io/website/docs/model-serving/predictive-inference/rollout-strategies/canary), [KubeAI autoscaling](https://www.kubeai.org/concepts/autoscaling/)). Each project moves fast, so check the current docs.
-
-| | Hafen | KServe | KubeAI | Plain HPA |
-| --- | --- | --- | --- | --- |
-| Scope | LLM serving | Many model types, not only LLMs | LLM serving | Any workload |
-| Scaling signal | Waiting requests and KV cache usage, read from the model server | Request concurrency (serverless mode). LLM metrics such as vLLM's through KEDA and Prometheus, configured by you | Active requests per replica, counted in its proxy. Not KV cache | CPU or memory. Custom metrics need a metrics adapter |
-| Scale to zero | Built in, requests held while a pod starts | In serverless mode (Knative), or with KEDA in standard mode | Built in, requests held while a pod starts | Not by default |
-| Canary rollouts | Built in, promoted or rolled back automatically on latency and error rate | Traffic split in serverless mode. Promotion and rollback are steps you run | Not built in | Not built in |
-| Needs a service mesh or gateway | No | Depends on the install mode | No | No |
-| Model server | vLLM and custom runtimes | Many | vLLM and others | Any |
-
-Hafen is built for small teams running 1 to 8 GPUs who want something they can install in minutes and read in an afternoon. Other projects fit better when:
-
-- **[llm-d](https://github.com/llm-d/llm-d)**: you serve large models across many nodes, or want prefill and decode split onto separate pods.
-- **[KServe](https://github.com/kserve/kserve)**: you serve many kinds of models, not only LLMs, and need its wider feature set.
-- **[KubeAI](https://github.com/kubeai-project/kubeai)**: you want simple LLM serving with scale from zero and do not need canary rollouts.
+Hafen is built for small teams running 1 to 8 GPUs who want LLM serving they can install in minutes and read in an afternoon. It serves one model per pod on one node. Serving very large models split across many nodes, or model types other than LLMs, is out of scope.
 
 ## Documentation
 
