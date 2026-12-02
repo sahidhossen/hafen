@@ -89,7 +89,7 @@ spec:
 - vLLM, and custom runtimes through a small contract. Text Embeddings Inference is the tested example
 - A per-model weight cache on a PersistentVolumeClaim
 - Kubernetes events that explain each scaling and rollout decision
-- Runs on one GPU, or on CPU for testing
+- Runs on one GPU, or on CPU for testing. GPU serving is implemented but not yet tested on real hardware; see [ADR 0015](docs/adr/0015-no-hardware-gpu-benchmark-for-v0-1.md)
 
 ## Monitoring
 

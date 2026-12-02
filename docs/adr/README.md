@@ -18,6 +18,7 @@ Each file records one decision, why it was made and what it costs. See [0001](00
 | [0012](0012-served-model-name-for-custom-runtimes.md) | Served model name for custom runtimes | Accepted |
 | [0013](0013-status-only-promotion.md) | Promotion records the new stable version in status only | Accepted |
 | [0014](0014-weight-download-init-container.md) | Weights are downloaded by an init container into the cache | Accepted |
+| [0015](0015-no-hardware-gpu-benchmark-for-v0-1.md) | v0.1.0 ships without a hardware GPU benchmark | Accepted |
 
 ## Writing a new ADR
 
