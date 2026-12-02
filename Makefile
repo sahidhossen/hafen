@@ -528,3 +528,18 @@ endef
 define gomodver
 $(shell go list -m -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' $(1) 2>/dev/null)
 endef
+
+DOCS_VENV ?= $(LOCALBIN)/docs-venv
+
+$(DOCS_VENV)/.installed: requirements-docs.txt
+	python3 -m venv "$(DOCS_VENV)"
+	"$(DOCS_VENV)/bin/pip" install --quiet -r requirements-docs.txt
+	@touch "$@"
+
+.PHONY: docs-serve
+docs-serve: $(DOCS_VENV)/.installed ## Serve the documentation site at http://127.0.0.1:8000/hafen/.
+	"$(DOCS_VENV)/bin/mkdocs" serve
+
+.PHONY: docs-build
+docs-build: $(DOCS_VENV)/.installed ## Build the documentation site into site/ and fail on any warning.
+	"$(DOCS_VENV)/bin/mkdocs" build --strict

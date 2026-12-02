@@ -1,0 +1,1 @@
+--8<-- "charts/hafen/README.md"

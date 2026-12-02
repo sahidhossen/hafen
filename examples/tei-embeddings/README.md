@@ -1,6 +1,6 @@
 # Embeddings with Text Embeddings Inference
 
-This example serves [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) with Hugging Face [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) (TEI) on CPU. It shows that a model server other than vLLM plugs into Hafen through the [custom runtime contract](../../docs/adr/0008-runtime-contract.md) with no wrapper code:
+This example serves [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) with Hugging Face [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) (TEI) on CPU. It shows that a model server other than vLLM plugs into Hafen through the [custom runtime contract](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0008-runtime-contract.md) with no wrapper code:
 
 - Hafen downloads the pinned model revision into the weight cache and passes its directory as `MODEL_PATH`. TEI loads it with `--model-id=$(MODEL_PATH)`.
 - Hafen sets `SERVED_MODEL_NAME` to the ModelDeployment name. TEI reads that variable as the model id of its OpenAI-compatible API, so the router can route on the `model` field.

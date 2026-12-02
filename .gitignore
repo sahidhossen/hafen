@@ -40,3 +40,6 @@ dist/
 
 # GPU benchmark results
 bench/gpu/results/
+
+# Documentation site build
+site/

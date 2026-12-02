@@ -35,11 +35,11 @@ kubectl apply --server-side -f charts/hafen/crds/
 | `router.service.type` / `.port` | `ClusterIP` / `80` | The endpoint is `http://<release>-router.<namespace>.svc/v1`. |
 | `router.podDisruptionBudget.enabled` | `true` | Keeps `minAvailable: 1` router pod during drains. |
 | `router.resources` | 100m/64Mi requests, 1/256Mi limits | |
-| `gpuPricePerHour` | `""` | `--gpu-price-per-hour`: price of one GPU for one hour, in any currency. Turns on the cost estimate metrics in [docs/metrics.md](../../docs/metrics.md). |
+| `gpuPricePerHour` | `""` | `--gpu-price-per-hour`: price of one GPU for one hour, in any currency. Turns on the cost estimate metrics in [docs/metrics.md](https://github.com/sahidhossen/hafen/blob/main/docs/metrics.md). |
 | `userRoles.enabled` | `true` | Admin, editor and viewer ClusterRoles for `ModelDeployment`. |
-| `serviceMonitor.enabled` | `false` | ServiceMonitor for the operator and PodMonitor for the router. Needs the Prometheus Operator CRDs. The metrics are listed in [docs/metrics.md](../../docs/metrics.md). |
+| `serviceMonitor.enabled` | `false` | ServiceMonitor for the operator and PodMonitor for the router. Needs the Prometheus Operator CRDs. The metrics are listed in [docs/metrics.md](https://github.com/sahidhossen/hafen/blob/main/docs/metrics.md). |
 | `serviceMonitor.labels` | `{}` | Labels your Prometheus selects monitors by. |
-| `grafana.dashboard.enabled` | `false` | ConfigMap with the Grafana dashboard from `files/dashboards/hafen.json`, for the Grafana sidecar. See [docs/metrics.md](../../docs/metrics.md#grafana-dashboard). |
+| `grafana.dashboard.enabled` | `false` | ConfigMap with the Grafana dashboard from `files/dashboards/hafen.json`, for the Grafana sidecar. See [docs/metrics.md](https://github.com/sahidhossen/hafen/blob/main/docs/metrics.md#grafana-dashboard). |
 | `grafana.dashboard.namespace` | release namespace | Namespace of the dashboard ConfigMap, for a sidecar that only watches the Grafana namespace. |
 | `grafana.dashboard.labelKey` / `.labelValue` | `grafana_dashboard` / `"1"` | Label the Grafana sidecar selects dashboards by. |
 | `grafana.dashboard.annotations` | `{}` | For example `grafana_folder: Hafen`. |

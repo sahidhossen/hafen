@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes the planned design for Hafen v1. Hafen is pre-alpha and most of this design is not built yet. The [milestones](https://github.com/sahidhossen/hafen/milestones) track what exists today. The reasons behind each choice are recorded as [architecture decisions](adr/README.md).
+This page describes how Hafen is built. Hafen is alpha: the API is `v1alpha1` and may change before v1. The reasons behind each choice are recorded as [architecture decisions](adr/README.md).
 
 ## Overview
 

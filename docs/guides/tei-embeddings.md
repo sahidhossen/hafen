@@ -1,0 +1,1 @@
+--8<-- "examples/tei-embeddings/README.md"

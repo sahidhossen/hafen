@@ -1,0 +1,111 @@
+site_name: Hafen
+site_description: A Kubernetes operator for serving open LLMs with queue-depth autoscaling, scale to zero and canary rollouts.
+site_url: https://sahidhossen.github.io/hafen/
+repo_url: https://github.com/sahidhossen/hafen
+repo_name: sahidhossen/hafen
+edit_uri: edit/main/docs/
+copyright: Apache License 2.0
+strict: true
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  icon:
+    repo: fontawesome/brands/github
+  features:
+    - navigation.instant
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra_css:
+  - assets/home.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/sahidhossen/hafen
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Concepts:
+      - Architecture: architecture.md
+      - Canary rollouts: canary-rollouts.md
+  - Guides:
+      - Runtime contract: runtime-contract.md
+      - Monitoring and metrics: metrics.md
+      - Coding agent demo: demo-coding-agent.md
+      - TEI embeddings example: guides/tei-embeddings.md
+  - Reference:
+      - CRD reference: crd-reference.md
+      - Helm chart values: reference/helm-values.md
+  - Project:
+      - Architecture decisions:
+          - Index: adr/README.md
+          - "0001 Record architecture decisions": adr/0001-record-architecture-decisions.md
+          - "0002 Go, Kubebuilder, controller-runtime": adr/0002-go-kubebuilder-controller-runtime.md
+          - "0003 Single ModelDeployment CRD": adr/0003-single-modeldeployment-crd.md
+          - "0004 Scale on queue depth": adr/0004-scale-on-queue-depth-in-operator.md
+          - "0005 Scrape metrics directly": adr/0005-scrape-metrics-directly.md
+          - "0006 Shared Go router": adr/0006-shared-go-router.md
+          - "0007 Canary analysis in the operator": adr/0007-canary-analysis-in-operator.md
+          - "0008 Runtime contract": adr/0008-runtime-contract.md
+          - "0009 Per-model weight cache": adr/0009-per-model-weight-cache-pvc.md
+          - "0010 Testing strategy": adr/0010-testing-strategy.md
+          - "0011 Fractional limits as percent": adr/0011-fractional-limits-as-integer-percent.md
+          - "0012 Served model name": adr/0012-served-model-name-for-custom-runtimes.md
+          - "0013 Status-only promotion": adr/0013-status-only-promotion.md
+          - "0014 Weight download init container": adr/0014-weight-download-init-container.md
+      - Releasing: releasing.md
+      - Contributing: project/CONTRIBUTING.md
+      - Security: project/SECURITY.md
+      - Code of conduct: project/CODE_OF_CONDUCT.md
+  - GitHub: https://github.com/sahidhossen/hafen

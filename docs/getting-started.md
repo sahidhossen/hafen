@@ -157,7 +157,7 @@ kubectl wait modeldeployment/tiny-cpu --for=condition=Ready --timeout=15m
 
 This runs Qwen3-0.6B on vLLM. Each pod needs at least 6Gi of memory, so give Docker enough for the pod and the rest of the cluster. The first start downloads the weights from Hugging Face into the cache volume. CPU inference is slow. Send requests with `"model":"tiny-cpu"`.
 
-For a non-vLLM server, see the [TEI embeddings example](../examples/tei-embeddings/README.md). It serves Qwen3-Embedding-0.6B through the custom runtime contract. To point a coding agent at Hafen, see the [coding agent demo](demo-coding-agent.md).
+For a non-vLLM server, see the [TEI embeddings example](https://github.com/sahidhossen/hafen/blob/main/examples/tei-embeddings/README.md). It serves Qwen3-Embedding-0.6B through the custom runtime contract. To point a coding agent at Hafen, see the [coding agent demo](demo-coding-agent.md).
 
 ## Next: roll out a new version
 

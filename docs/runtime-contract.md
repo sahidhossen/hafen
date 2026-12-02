@@ -122,7 +122,7 @@ Hafen reads no other metric from a custom runtime. Idle detection for `scaling.s
 
 ## Worked example: TEI
 
-[`examples/tei-embeddings/modeldeployment.yaml`](../examples/tei-embeddings/modeldeployment.yaml) serves Qwen3-Embedding-0.6B on TEI's CPU image, with no wrapper code. TEI already speaks the OpenAI embeddings API and exposes Prometheus metrics. Each part of the file, against the contract:
+[`examples/tei-embeddings/modeldeployment.yaml`](https://github.com/sahidhossen/hafen/blob/main/examples/tei-embeddings/modeldeployment.yaml) serves Qwen3-Embedding-0.6B on TEI's CPU image, with no wrapper code. TEI already speaks the OpenAI embeddings API and exposes Prometheus metrics. Each part of the file, against the contract:
 
 ```yaml
 spec:
@@ -189,7 +189,7 @@ curl -s http://localhost:8080/v1/embeddings \
   -d '{"model":"qwen3-embedding","input":"Hafen is a harbour for models."}'
 ```
 
-The router must be reachable on port 8080, for example with `kubectl -n hafen-system port-forward svc/hafen-router 8080:80`. The example's [README](../examples/tei-embeddings/README.md) has the full steps.
+The router must be reachable on port 8080, for example with `kubectl -n hafen-system port-forward svc/hafen-router 8080:80`. The example's [README](https://github.com/sahidhossen/hafen/blob/main/examples/tei-embeddings/README.md) has the full steps.
 
 ## Troubleshooting
 

@@ -89,7 +89,7 @@ operator the controller-runtime metrics.
 ## Grafana dashboard
 
 The chart ships a Grafana dashboard in
-[`charts/hafen/files/dashboards/hafen.json`](../charts/hafen/files/dashboards/hafen.json).
+[`charts/hafen/files/dashboards/hafen.json`](https://github.com/sahidhossen/hafen/blob/main/charts/hafen/files/dashboards/hafen.json).
 It has one row per model with replicas, waiting requests, KV cache usage,
 tokens per second, TTFT, error ratio, router request rate and in-flight
 requests, the last cold start and the cost estimate. Legends split the stable

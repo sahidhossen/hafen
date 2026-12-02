@@ -2,6 +2,8 @@
 
 Hafen is a Kubernetes operator for serving open LLMs on your own cluster. You describe a model in one `ModelDeployment` resource. Hafen runs it, scales it on queue depth and KV cache usage, gives it one OpenAI-compatible endpoint, and rolls out new versions as canaries with automatic rollback.
 
+Documentation: https://sahidhossen.github.io/hafen/
+
 > **Status: pre-1.0.** The API is `v1alpha1` and can change. Images and the Helm chart are not published yet and come with v0.1.0. Until then, build from source as shown in [getting started](docs/getting-started.md).
 
 ## Why

@@ -1,0 +1,16 @@
+.hf-hero {
+  text-align: center;
+  padding: 3rem 0 2rem;
+}
+.hf-hero h1 {
+  font-size: 2.6rem;
+  margin-bottom: 0.4rem;
+}
+.hf-hero p {
+  font-size: 1.1rem;
+  max-width: 40rem;
+  margin: 0 auto 1.2rem;
+}
+.hf-hero .md-button {
+  margin: 0.2rem;
+}

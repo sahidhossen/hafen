@@ -24,7 +24,7 @@ Pick one path.
 
 GPU pods run `vllm/vllm-openai:v0.34.0`. CPU pods run the pinned vLLM CPU image. Both come from the operator, so you do not set an image.
 
-On the GPU path you also need the operator and router installed in the cluster. On the CPU path, `make dev` creates the kind cluster and does that for you. See [CONTRIBUTING.md](../CONTRIBUTING.md#real-engine-test-local-only) for the local prerequisites (Docker, kind, kubectl).
+On the GPU path you also need the operator and router installed in the cluster. On the CPU path, `make dev` creates the kind cluster and does that for you. See [CONTRIBUTING.md](https://github.com/sahidhossen/hafen/blob/main/CONTRIBUTING.md#real-engine-test-local-only) for the local prerequisites (Docker, kind, kubectl).
 
 ### CPU memory
 
