@@ -37,7 +37,7 @@ kubectl apply --server-side -f charts/hafen/crds/
 | `router.resources` | 100m/64Mi requests, 1/256Mi limits | |
 | `gpuPricePerHour` | `""` | Price of one GPU hour. Reserved for the cost metrics, coming soon; not read yet. |
 | `userRoles.enabled` | `true` | Admin, editor and viewer ClusterRoles for `ModelDeployment`. |
-| `serviceMonitor.enabled` | `false` | ServiceMonitor for the operator and PodMonitor for the router. Needs the Prometheus Operator CRDs. |
+| `serviceMonitor.enabled` | `false` | ServiceMonitor for the operator and PodMonitor for the router. Needs the Prometheus Operator CRDs. The metrics are listed in [docs/metrics.md](../../docs/metrics.md). |
 | `serviceMonitor.labels` | `{}` | Labels your Prometheus selects monitors by. |
 | `networkPolicy.enabled` | `false` | Allows ingress to the operator metrics port only from namespaces matching `networkPolicy.namespaceSelector`. |
 

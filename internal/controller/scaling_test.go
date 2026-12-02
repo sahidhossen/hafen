@@ -26,6 +26,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -37,6 +38,7 @@ import (
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 	"github.com/sahidhossen/hafen/internal/metrics"
+	"github.com/sahidhossen/hafen/internal/modelmetrics"
 )
 
 // fakeMetrics serves a vLLM load or an error per pod name. With queueMetric
@@ -389,6 +391,67 @@ var _ = Describe("Stable autoscaling", func() {
 		current = getMD()
 		Expect(current.Status.Phase).NotTo(Equal(servingv1alpha1.PhaseReady), "no pod serves the model yet")
 		Expect(*current.Status.Scaling.DesiredReplicas).To(Equal(int32(1)))
+	})
+
+	It("records the cold start from the scale from zero decision to the first ready pod", func() {
+		reg := prometheus.NewRegistry()
+		rec, err := modelmetrics.NewRecorder(reg)
+		Expect(err).NotTo(HaveOccurred())
+		reconciler.ModelMetrics = rec
+		coldStart := func() []float64 {
+			families, err := reg.Gather()
+			Expect(err).NotTo(HaveOccurred())
+			var out []float64
+			for _, f := range families {
+				if f.GetName() == modelmetrics.MetricColdStart {
+					for _, m := range f.GetMetric() {
+						out = append(out, m.GetGauge().GetValue())
+					}
+				}
+			}
+			return out
+		}
+		create(servingv1alpha1.ScalingSpec{
+			MinReplicas: new(int32(0)), MaxReplicas: new(int32(2)),
+			ScaleToZeroAfter: &metav1.Duration{Duration: time.Minute},
+		})
+		reconcileOnce()
+		addPod("warm", vllmLoad{})
+		setDeploymentStatus(1)
+		for range 10 {
+			if replicas() == 0 {
+				break
+			}
+			advance(30 * time.Second)
+			reconcileOnce()
+		}
+		Expect(replicas()).To(BeZero(), "an idle model scales to zero")
+		deletePod("warm")
+		setDeploymentStatus(0)
+		reconcileOnce()
+		Expect(coldStart()).To(BeEmpty(), "scaling to zero is not a cold start")
+
+		pending.n = 1
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(1)))
+		advance(40 * time.Second)
+		addPodReady("a", vllmLoad{}, false)
+		reconcileOnce()
+		Expect(coldStart()).To(BeEmpty(), "no pod is ready yet")
+
+		advance(5 * time.Second)
+		deletePod("a")
+		addPod("b", vllmLoad{waiting: 1})
+		reconcileOnce()
+		Expect(coldStart()).To(ConsistOf(45.0))
+
+		advance(time.Minute)
+		reconcileOnce()
+		Expect(coldStart()).To(ConsistOf(45.0), "a warm model keeps the last cold start")
+
+		Expect(k8sClient.Delete(ctx, md)).To(Succeed())
+		reconcileOnce()
+		Expect(coldStart()).To(BeEmpty(), "a deleted model loses its series")
 	})
 
 	It("keeps a custom runtime with router traffic and no queue awake, and scales it to zero once traffic stops", func() {

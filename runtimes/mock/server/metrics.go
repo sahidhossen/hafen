@@ -16,6 +16,7 @@ const (
 	metricGPUCache      = "vllm:gpu_cache_usage_perc"
 	metricTTFT          = "vllm:time_to_first_token_seconds"
 	metricSuccess       = "vllm:request_success_total"
+	metricTokens        = "vllm:generation_tokens_total"
 	metricInjectedError = "mock:request_errors_total"
 
 	labelModelName      = "model_name"
@@ -40,6 +41,7 @@ type metrics struct {
 	gpuCache prometheus.Gauge
 	ttft     prometheus.Histogram
 	success  *prometheus.CounterVec
+	tokens   prometheus.Counter
 	errors   prometheus.Counter
 }
 
@@ -67,13 +69,18 @@ func newMetrics(model string) (*metrics, error) {
 			Help:        "Count of successfully processed requests.",
 			ConstLabels: labels,
 		}, []string{labelFinishedReason}),
+		tokens: prometheus.NewCounter(prometheus.CounterOpts{
+			Name:        metricTokens,
+			Help:        "Number of generation tokens processed.",
+			ConstLabels: labels,
+		}),
 		errors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name:        metricInjectedError,
 			Help:        "Count of requests failed on purpose by MOCK_ERROR_RATE.",
 			ConstLabels: prometheus.Labels{labelModelName: model},
 		}),
 	}
-	for _, c := range []prometheus.Collector{m.waiting, m.running, m.kvCache, m.gpuCache, m.ttft, m.success, m.errors} {
+	for _, c := range []prometheus.Collector{m.waiting, m.running, m.kvCache, m.gpuCache, m.ttft, m.success, m.tokens, m.errors} {
 		if err := m.registry.Register(c); err != nil {
 			return nil, err
 		}

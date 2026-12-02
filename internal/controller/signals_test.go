@@ -33,7 +33,7 @@ import (
 
 // vllmLoad is what a fake vLLM pod reports for one model.
 type vllmLoad struct {
-	waiting, running, kv, requests float64
+	waiting, running, kv, requests, tokens float64
 }
 
 // vllmSample builds the sample a vLLM pod serving model would return. A
@@ -45,7 +45,9 @@ vllm:num_requests_running{model_name=%[1]q} %[3]g
 vllm:kv_cache_usage_perc{model_name=%[1]q} %[4]g
 vllm:request_success_total{model_name=%[1]q,finished_reason="stop"} %[5]g
 vllm:request_success_total{model_name="other",finished_reason="stop"} 1000
-`, model, l.waiting, l.running, l.kv, l.requests)
+vllm:generation_tokens_total{model_name=%[1]q} %[6]g
+vllm:generation_tokens_total{model_name="other"} 5000
+`, model, l.waiting, l.running, l.kv, l.requests, l.tokens)
 	s, err := metrics.Parse([]byte(text), "")
 	if err != nil {
 		panic(err)

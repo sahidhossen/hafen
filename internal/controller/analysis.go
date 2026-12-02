@@ -372,6 +372,11 @@ type trafficDelta struct {
 // is gone loses it. A missing series counts as zero, which is
 // how a router that has not served the canary yet reports it.
 func canaryTraffic(results []metrics.Result, md types.NamespacedName, prev map[string]canarySeries) trafficDelta {
+	return versionTraffic(results, md, router.VersionCanary, prev)
+}
+
+// versionTraffic is canaryTraffic for any version.
+func versionTraffic(results []metrics.Result, md types.NamespacedName, version string, prev map[string]canarySeries) trafficDelta {
 	out := trafficDelta{baselines: make(map[string]canarySeries, len(results))}
 	var requests, failures float64
 	for _, res := range results {
@@ -382,7 +387,7 @@ func canaryTraffic(results []metrics.Result, md types.NamespacedName, prev map[s
 			}
 			continue
 		}
-		cur := readCanarySeries(res.Sample, md)
+		cur := readVersionSeries(res.Sample, md, version)
 		out.baselines[name] = cur
 		p, ok := prev[name]
 		if !ok {
@@ -399,8 +404,8 @@ func canaryTraffic(results []metrics.Result, md types.NamespacedName, prev map[s
 	return out
 }
 
-func readCanarySeries(s metrics.Sample, md types.NamespacedName) canarySeries {
-	f := routerFilter(md, router.VersionCanary)
+func readVersionSeries(s metrics.Sample, md types.NamespacedName, version string) canarySeries {
+	f := routerFilter(md, version)
 	var out canarySeries
 	out.requests, _ = s.Sum(router.MetricRequestsTotal, f)
 	out.errors, _ = s.Sum(router.MetricRequestErrorsTotal, f)

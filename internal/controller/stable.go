@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -53,6 +54,9 @@ func (r *ModelDeploymentReconciler) reconcileStable(ctx context.Context, md *ser
 		return err
 	}
 	if !scalingEnabled(md) {
+		// Cold starts are only timed in reconcileScaling, so a pending one
+		// would otherwise be timed from its scale up until scaling is back.
+		r.coldStarts.forget(client.ObjectKeyFromObject(md))
 		return nil
 	}
 	return r.reconcileScaling(ctx, md, dep, profile, obs)

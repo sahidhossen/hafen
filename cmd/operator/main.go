@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -44,6 +45,7 @@ import (
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 	"github.com/sahidhossen/hafen/internal/controller"
 	"github.com/sahidhossen/hafen/internal/logging"
+	"github.com/sahidhossen/hafen/internal/modelmetrics"
 	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
 	"github.com/sahidhossen/hafen/internal/scaler"
 	// +kubebuilder:scaffold:imports
@@ -212,6 +214,11 @@ func main() {
 		Selector:  routerPods,
 		Port:      routerMetricsPort,
 	}
+	modelMetrics, err := modelmetrics.NewRecorder(crmetrics.Registry)
+	if err != nil {
+		setupLog.Error(err, "Failed to register model metrics")
+		os.Exit(1)
+	}
 	if err := (&controller.ModelDeploymentReconciler{
 		Client:                mgr.GetClient(),
 		Scheme:                mgr.GetScheme(),
@@ -221,8 +228,17 @@ func main() {
 		WeightDownloaderImage: weightDownloaderImage,
 		Pending:               router,
 		RouterMetrics:         router,
+		ModelMetrics:          modelMetrics,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "modeldeployment")
+		os.Exit(1)
+	}
+	if err := mgr.Add(&controller.ModelMetricsCollector{
+		Reader:        mgr.GetClient(),
+		Recorder:      modelMetrics,
+		RouterMetrics: router,
+	}); err != nil {
+		setupLog.Error(err, "Failed to add model metrics collector")
 		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder

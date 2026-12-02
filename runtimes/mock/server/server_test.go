@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func newTestServer(t *testing.T, mutate func(*Config), opts ...Option) (*Server, *logRecorder) {
@@ -190,6 +192,9 @@ func TestCompletions(t *testing.T) {
 			}
 			if got.Usage == nil || *got.Usage != tt.wantUsage {
 				t.Errorf("usage = %+v, want %+v", got.Usage, tt.wantUsage)
+			}
+			if n := testutil.ToFloat64(s.metrics.tokens); n != float64(tt.wantUsage.CompletionTokens) {
+				t.Errorf("%s = %v, want %d", metricTokens, n, tt.wantUsage.CompletionTokens)
 			}
 		})
 	}

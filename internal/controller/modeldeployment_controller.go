@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
+	"github.com/sahidhossen/hafen/internal/modelmetrics"
 )
 
 // conflictRequeueDelay is short because a conflict clears as soon as the
@@ -74,12 +75,18 @@ type ModelDeploymentReconciler struct {
 	ScaleDownDelay time.Duration
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
+	// ModelMetrics records cold starts and drops a deleted model's series.
+	// Nil records nothing.
+	ModelMetrics *modelmetrics.Recorder
 
 	counters       tickMemory[map[types.UID]float64]
 	routerRequests tickMemory[map[string]map[string]float64]
 	missingQueue   tickMemory[map[types.UID]bool]
 	baselines      routerBaselines
 	rollouts       rolloutMemory
+	// coldStarts holds when the stable version was scaled from zero, until
+	// its first pod is ready.
+	coldStarts tickMemory[time.Time]
 }
 
 // The reconciler never writes a ModelDeployment's spec or metadata, only its
@@ -105,6 +112,13 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			r.missingQueue.forget(req.NamespacedName)
 			r.baselines.forget(req.NamespacedName)
 			r.rollouts.forget(req.NamespacedName)
+			r.coldStarts.forget(req.NamespacedName)
+			if r.ModelMetrics != nil {
+				// The collector may still Record this model after the
+				// Forget; that is harmless, since its next tick no longer
+				// lists the model and forgets the series again.
+				r.ModelMetrics.ForgetModel(req.Namespace, req.Name)
+			}
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("get modeldeployment %s: %w", req.NamespacedName, err)

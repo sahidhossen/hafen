@@ -39,6 +39,8 @@ const (
 	VLLMLegacyKVCacheMetric = "vllm:gpu_cache_usage_perc"
 	// VLLMRequestsMetric counts completed requests in a vLLM engine.
 	VLLMRequestsMetric = "vllm:request_success_total"
+	// VLLMGenerationTokensMetric counts the tokens a vLLM engine generated.
+	VLLMGenerationTokensMetric = "vllm:generation_tokens_total"
 )
 
 // Names are the metrics read from a runtime. An empty name means the runtime
@@ -51,16 +53,19 @@ type Names struct {
 	LegacyKVCache string
 	// Requests is a monotonic counter of handled requests.
 	Requests string
+	// GenerationTokens is a monotonic counter of generated tokens.
+	GenerationTokens string
 }
 
 // VLLMNames returns the metric names vLLM exposes.
 func VLLMNames() Names {
 	return Names{
-		Waiting:       VLLMWaitingMetric,
-		Running:       VLLMRunningMetric,
-		KVCache:       VLLMKVCacheMetric,
-		LegacyKVCache: VLLMLegacyKVCacheMetric,
-		Requests:      VLLMRequestsMetric,
+		Waiting:          VLLMWaitingMetric,
+		Running:          VLLMRunningMetric,
+		KVCache:          VLLMKVCacheMetric,
+		LegacyKVCache:    VLLMLegacyKVCacheMetric,
+		Requests:         VLLMRequestsMetric,
+		GenerationTokens: VLLMGenerationTokensMetric,
 	}
 }
 
@@ -208,6 +213,11 @@ func (s Sample) Running(n Names, f Filter) (float64, bool) {
 // two scrapes to tell whether traffic happened.
 func (s Sample) Requests(n Names, f Filter) (float64, bool) {
 	return s.Sum(n.Requests, f)
+}
+
+// GenerationTokens returns the generated-token counter, summed over engines.
+func (s Sample) GenerationTokens(n Names, f Filter) (float64, bool) {
+	return s.Sum(n.GenerationTokens, f)
 }
 
 // KVCachePercent returns KV cache usage as an integer percent from 0 to 100,

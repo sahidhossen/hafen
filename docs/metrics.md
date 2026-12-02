@@ -1,0 +1,61 @@
+# Metrics
+
+The operator and the router expose Prometheus metrics on `/metrics`. Set
+`serviceMonitor.enabled=true` in the Helm chart to have the Prometheus Operator
+scrape both (a ServiceMonitor for the operator, a PodMonitor for the router).
+
+Every metric has the labels `namespace` and `model`, the ModelDeployment name.
+Metrics per version also have `version`, which is `stable` or `canary`. A
+model's series are deleted when its ModelDeployment is deleted, and a version's
+series when that version stops running, for example when a canary is promoted
+or removed.
+
+## Operator
+
+The operator collects these every 15 seconds from the model pods and the
+router pods. Only the leader replica exports them. Rates and quantiles cover the
+last interval, so they show up from the second collection on. A series whose
+value is unknown, such as the error ratio of a version that got no requests,
+is left out rather than reported as zero.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `hafen_model_desired_replicas` | gauge | namespace, model, version | Replicas the operator asks for. |
+| `hafen_model_ready_replicas` | gauge | namespace, model, version | Ready pods. |
+| `hafen_model_waiting_requests` | gauge | namespace, model, version | Requests queued in the model pods, summed over the ready pods. 0 when no pod runs; requests the router holds for a cold model are in `hafen_router_pending_requests`. |
+| `hafen_model_kv_cache_usage_percent` | gauge | namespace, model, version | KV cache usage of the fullest ready pod, from 0 to 100. Absent for runtimes that do not expose it. |
+| `hafen_model_generation_tokens_per_second` | gauge | namespace, model, version | Tokens generated per second over the last interval, summed over the pods. Read from `vllm:generation_tokens_total`, so absent for custom runtimes. |
+| `hafen_model_time_to_first_token_seconds` | gauge | namespace, model, version, quantile | Time to first token as the router measures it, at the `0.5` and `0.95` quantiles of the requests that got their first token in the last interval. |
+| `hafen_model_error_ratio` | gauge | namespace, model, version | Share of the requests routed in the last interval that failed with a 5xx or a proxy error, from 0 to 1. |
+| `hafen_model_cold_start_seconds` | gauge | namespace, model, version | Seconds from the last scale from zero decision to the first ready stable pod. |
+
+Example queries:
+
+```promql
+# Desired vs actual replicas of one model
+hafen_model_desired_replicas{model="chat"} - hafen_model_ready_replicas{model="chat"}
+
+# p95 TTFT of the canary against the stable version
+hafen_model_time_to_first_token_seconds{model="chat", quantile="0.95"}
+```
+
+## Router
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `hafen_router_pending_requests` | gauge | namespace, model | Requests held while the model has no ready endpoint. |
+| `hafen_router_requests_total` | counter | namespace, model, version, code | Requests routed to a version, by response status code. |
+| `hafen_router_in_flight_requests` | gauge | namespace, model, version | Requests being proxied to a version. |
+| `hafen_router_time_to_first_token_seconds` | histogram | namespace, model, version | Seconds from sending a request upstream to its first token, for responses below 400. Uses vLLM's buckets. |
+| `hafen_router_request_errors_total` | counter | namespace, model, version | Requests that failed with an upstream 5xx or a proxy error. |
+| `hafen_router_version_fallbacks_total` | counter | namespace, model, version | Requests sent to the other version because the picked one had no ready endpoint. |
+
+Each router replica counts its own requests, so sum over the replicas:
+
+```promql
+histogram_quantile(0.95, sum by (le, model, version) (
+  rate(hafen_router_time_to_first_token_seconds_bucket[5m])))
+```
+
+Both processes also expose the standard Go and process metrics, and the
+operator the controller-runtime metrics.

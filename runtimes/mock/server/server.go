@@ -367,6 +367,7 @@ func (s *Server) generate(ctx context.Context, g generation, emit func(token str
 			token = " " + token
 		}
 		b.WriteString(token)
+		s.metrics.tokens.Inc()
 		if emit != nil {
 			if err := emit(token); err != nil {
 				return "", err

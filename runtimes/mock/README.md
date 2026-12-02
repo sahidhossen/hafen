@@ -78,6 +78,7 @@ also carry `engine="0"`, as vLLM V1 labels each engine.
 | `vllm:gpu_cache_usage_perc` | gauge | Same value under the name older vLLM versions use. |
 | `vllm:time_to_first_token_seconds` | histogram | Time from request arrival, including queueing, to the first token. Uses vLLM's buckets. |
 | `vllm:request_success_total` | counter | Completed requests, with a `finished_reason` label of `stop` or `length`. |
+| `vllm:generation_tokens_total` | counter | Tokens generated, counted as each one is produced. |
 | `mock:request_errors_total` | counter | Requests failed on purpose by `MOCK_ERROR_RATE`. Not a vLLM metric. |
 
 Requests rejected for bad input or an unknown model are not counted.

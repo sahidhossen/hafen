@@ -131,7 +131,7 @@ The operator needs three things from a model server: a serving port, a health en
 
 ## Observability
 
-Every decision shows up as a metric, an event or a status field, so you can always answer "why did it scale?" or "why did it roll back?". The operator and router expose Prometheus metrics for time to first token, tokens per second, waiting requests, KV cache usage, desired and actual replicas, cold start time, error rate per version and estimated cost. Logs are structured JSON.
+Every decision shows up as a metric, an event or a status field, so you can always answer "why did it scale?" or "why did it roll back?". The operator and router expose Prometheus metrics for time to first token, tokens per second, waiting requests, KV cache usage, desired and actual replicas, cold start time, error rate per version and estimated cost; [metrics.md](metrics.md) lists them. Logs are structured JSON.
 
 ## Planned code layout
 

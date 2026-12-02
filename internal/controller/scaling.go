@@ -34,6 +34,7 @@ import (
 
 	servingv1alpha1 "github.com/sahidhossen/hafen/api/v1alpha1"
 	"github.com/sahidhossen/hafen/internal/metrics"
+	"github.com/sahidhossen/hafen/internal/modelmetrics"
 	hafenruntime "github.com/sahidhossen/hafen/internal/runtime"
 	"github.com/sahidhossen/hafen/internal/scaler"
 )
@@ -50,6 +51,11 @@ const (
 
 	// scrapeConcurrency bounds the scrapes in flight for one ModelDeployment.
 	scrapeConcurrency = 8
+
+	// coldStartSlack is how far past its coldStartTimeout a cold start is
+	// still recorded. The first ready pod is seen on the Deployment status
+	// reconcile, so a real cold start overshoots the timeout by little.
+	coldStartSlack = 30 * time.Second
 
 	eventScaledUp       = "ScaledUp"
 	eventScaledDown     = "ScaledDown"
@@ -219,10 +225,26 @@ func podReady(pod *corev1.Pod) bool {
 func (r *ModelDeploymentReconciler) scrapeStable(
 	ctx context.Context, md *servingv1alpha1.ModelDeployment, p hafenruntime.Profile,
 ) ([]podScrape, int32, error) {
+	scrapes, ready, err := scrapeReady(ctx, r, r.metricsSource(), md, versionStable, p)
+	log := logf.FromContext(ctx)
+	for _, ps := range scrapes {
+		if ps.err != nil {
+			log.Info("Failed to scrape ready model pod, deciding without it", "pod", ps.pod, "error", ps.err.Error())
+		}
+	}
+	return scrapes, ready, err
+}
+
+// scrapeReady scrapes the ready pods of one version of md and returns how
+// many there are.
+func scrapeReady(
+	ctx context.Context, reader client.Reader, source MetricsSource,
+	md *servingv1alpha1.ModelDeployment, version string, p hafenruntime.Profile,
+) ([]podScrape, int32, error) {
 	pods := &corev1.PodList{}
-	if err := r.List(ctx, pods, client.InNamespace(md.Namespace),
-		client.MatchingLabels(selectorLabels(md, versionStable))); err != nil {
-		return nil, 0, fmt.Errorf("list stable pods of %s/%s: %w", md.Namespace, md.Name, err)
+	if err := reader.List(ctx, pods, client.InNamespace(md.Namespace),
+		client.MatchingLabels(selectorLabels(md, version))); err != nil {
+		return nil, 0, fmt.Errorf("list %s pods of %s/%s: %w", version, md.Namespace, md.Name, err)
 	}
 	var ready int32
 	var targets []metrics.Target
@@ -245,14 +267,10 @@ func (r *ModelDeploymentReconciler) scrapeStable(
 	if len(targets) == 0 {
 		return nil, ready, nil
 	}
-	results := r.metricsSource().ScrapeAll(ctx, targets, scrapeConcurrency)
+	results := source.ScrapeAll(ctx, targets, scrapeConcurrency)
 	scrapes := make([]podScrape, len(results))
-	log := logf.FromContext(ctx)
 	for i, res := range results {
 		scrapes[i] = podScrape{uid: uids[i], pod: res.Target.Name, sample: res.Sample, err: res.Err}
-		if res.Err != nil {
-			log.Info("Failed to scrape ready model pod, deciding without it", "pod", res.Target.Name, "error", res.Err.Error())
-		}
 	}
 	return scrapes, ready, nil
 }
@@ -267,6 +285,7 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	if err != nil {
 		return err
 	}
+	r.observeColdStart(md, ready)
 	names, filter := metricNames(md.Spec.Runtime, p.Metrics), metricFilter(md)
 	sig := buildSignals(scrapes, names, filter, r.counters.get(key))
 	r.reportQueueMetric(ctx, md, scrapes, names, filter)
@@ -355,6 +374,10 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	obs.scaling = st
 
 	from := signals.Replicas
+	if decision.Replicas == 0 {
+		// A cold start that never got a ready pod has no duration.
+		r.coldStarts.forget(key)
+	}
 	if decision.Replicas == from {
 		r.counters.set(key, sig.counters)
 		r.routerRequests.set(key, routerReqs)
@@ -369,11 +392,35 @@ func (r *ModelDeploymentReconciler) reconcileScaling(
 	r.counters.set(key, sig.counters)
 	r.routerRequests.set(key, routerReqs)
 	st.LastScaleTime = statusTime(now)
+	if from == 0 {
+		r.coldStarts.set(key, now)
+	}
 	r.eventf(md, dep, corev1.EventTypeNormal, scaleEventReason(from, decision.Replicas), actionScale, "%s", decision.Message)
 	logf.FromContext(ctx).Info("Scaled model Deployment", "deployment", dep.Name, "from", from, "to", decision.Replicas,
 		"reason", decision.Reason, "waiting", signals.Waiting, "running", signals.Running,
 		"maxKVCachePercent", signals.MaxKVCachePercent, "routerPending", signals.RouterPending)
 	return nil
+}
+
+// observeColdStart records how long the last scale from zero took once the
+// first stable pod is ready. Deployment status changes trigger a reconcile,
+// so the pod is seen ready without waiting for the next tick.
+func (r *ModelDeploymentReconciler) observeColdStart(md *servingv1alpha1.ModelDeployment, ready int32) {
+	key := client.ObjectKeyFromObject(md)
+	start := r.coldStarts.get(key)
+	if start.IsZero() || ready == 0 {
+		return
+	}
+	r.coldStarts.forget(key)
+	took := r.now().Sub(start)
+	if took > coldStartTimeout(md)+coldStartSlack {
+		// The entry outlived its scale up, for example while scaling was
+		// off, so the time since then is not a cold start.
+		return
+	}
+	if r.ModelMetrics != nil {
+		r.ModelMetrics.ColdStart(modelmetrics.Key{Namespace: md.Namespace, Model: md.Name, Version: versionStable}, took)
+	}
 }
 
 // reportQueueMetric warns once, in one event per tick, when ready pods stop
