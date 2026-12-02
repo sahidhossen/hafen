@@ -134,6 +134,8 @@ var _ = Describe("Canary Deployment and Service", func() {
 		Expect(c.StartupProbe).To(Equal(s.StartupProbe))
 		Expect(c.ReadinessProbe).To(Equal(s.ReadinessProbe))
 		Expect(c.LivenessProbe).To(Equal(s.LivenessProbe))
+		Expect(c.Lifecycle).To(Equal(s.Lifecycle))
+		Expect(tpl.Spec.TerminationGracePeriodSeconds).To(Equal(stable.Spec.Template.Spec.TerminationGracePeriodSeconds))
 		Expect(c.VolumeMounts).To(Equal(s.VolumeMounts))
 
 		stableSvc, canarySvc := getService(stableKey), getService(canaryKey)

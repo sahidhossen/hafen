@@ -87,6 +87,12 @@ Hafen uses it for all three probes, every 10 seconds:
 
 Readiness and liveness time out after 5 seconds. Do not return `200` before the model can serve, and keep the endpoint answering under load. If loading takes longer than 180 seconds, raise `scaling.coldStartTimeout`.
 
+### Graceful shutdown
+
+When a pod is removed by a scale down or a rollout, the container first gets a `preStop` sleep of 10 seconds while it keeps serving, so the router stops sending to it before shutdown starts. Then the container receives `SIGTERM`. Finish the requests already in flight, including open streams, and exit. The pod's `terminationGracePeriodSeconds` is 60, so anything still running 50 seconds after `SIGTERM` is killed. The vLLM server already shuts down this way.
+
+The sleep uses the native `lifecycle.preStop.sleep` action, which needs no shell in the image and requires Kubernetes 1.30 or later.
+
 ### Prometheus metrics
 
 `GET /metrics` in the Prometheus text format, on the same port. The operator scrapes every ready pod, with a 2 second timeout.
@@ -119,6 +125,7 @@ Hafen reads no other metric from a custom runtime. Idle detection for `scaling.s
 - [ ] `POST /v1/chat/completions`, `/v1/completions` or `/v1/embeddings` accepts `SERVED_MODEL_NAME` as `model`.
 - [ ] `/metrics` exposes a queue depth gauge, and `queueDepthMetric` names it.
 - [ ] It works with all capabilities dropped.
+- [ ] On `SIGTERM` it finishes in-flight requests within 50 seconds and exits.
 
 ## Worked example: TEI
 

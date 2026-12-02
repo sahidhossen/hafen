@@ -140,6 +140,8 @@ var _ = Describe("Stable Deployment and Service", func() {
 		Expect(c.ReadinessProbe.FailureThreshold).To(Equal(int32(3)))
 		Expect(c.LivenessProbe.TimeoutSeconds).To(Equal(int32(5)))
 		Expect(c.LivenessProbe.FailureThreshold).To(Equal(int32(6)))
+		Expect(*tpl.Spec.TerminationGracePeriodSeconds).To(Equal(int64(60)))
+		Expect(c.Lifecycle.PreStop.Sleep).To(Equal(&corev1.SleepAction{Seconds: 10}), "native sleep works without a shell")
 
 		Expect(dep.Spec.Strategy.Type).To(Equal(appsv1.RollingUpdateDeploymentStrategyType))
 		Expect(*dep.Spec.Strategy.RollingUpdate.MaxSurge).To(Equal(intstr.FromInt32(0)))

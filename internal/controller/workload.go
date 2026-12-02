@@ -62,10 +62,17 @@ const (
 	volumeShm     = "shm"
 	shmMountPath  = "/dev/shm"
 
-	probePeriodSeconds      = 10
-	probeTimeoutSeconds     = 5
-	defaultColdStartTimeout = 180 * time.Second
-	maxShmSize              = 2 << 30
+	probePeriodSeconds = 10
+	// preStopSleepSeconds keeps a terminating pod serving while the endpoint
+	// removal reaches the router, so no new request lands on a pod that is
+	// already shutting down.
+	preStopSleepSeconds = 10
+	// terminationGracePeriodSeconds covers the preStop sleep plus the time
+	// the server needs to finish in-flight streams after SIGTERM.
+	terminationGracePeriodSeconds = 60
+	probeTimeoutSeconds           = 5
+	defaultColdStartTimeout       = 180 * time.Second
+	maxShmSize                    = 2 << 30
 )
 
 func versionName(md *servingv1alpha1.ModelDeployment, version string) string {
@@ -157,7 +164,8 @@ func podTemplate(
 
 	spec := corev1.PodSpec{
 		// The model server never talks to the Kubernetes API.
-		AutomountServiceAccountToken: new(false),
+		AutomountServiceAccountToken:  new(false),
+		TerminationGracePeriodSeconds: new(int64(terminationGracePeriodSeconds)),
 		SecurityContext: &corev1.PodSecurityContext{
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
@@ -191,6 +199,11 @@ func podTemplate(
 				PeriodSeconds:    probePeriodSeconds,
 				TimeoutSeconds:   probeTimeoutSeconds,
 				FailureThreshold: 6,
+			},
+			// The sleep action runs in the kubelet, so it also works for
+			// distroless images that have no shell.
+			Lifecycle: &corev1.Lifecycle{
+				PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: preStopSleepSeconds}},
 			},
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: volumeWeights, MountPath: p.ModelMountPath},
