@@ -5,7 +5,7 @@ type: application
 version: 0.1.0
 appVersion: "0.1.0"
 kubeVersion: ">=1.30.0-0"
-home: https://github.com/sahidhossen/hafen
+home: https://sahidhossen.github.io/hafen/
 sources:
   - https://github.com/sahidhossen/hafen
 keywords:
@@ -14,3 +14,26 @@ keywords:
   - operator
   - vllm
   - autoscaling
+maintainers:
+  - name: Sahid Hossen
+    url: https://github.com/sahidhossen
+annotations:
+  # Read by Artifact Hub. Update artifacthub.io/images with each release.
+  artifacthub.io/category: ai-machine-learning
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://sahidhossen.github.io/hafen/
+    - name: Source
+      url: https://github.com/sahidhossen/hafen
+  artifacthub.io/images: |
+    - name: hafen-operator
+      image: ghcr.io/sahidhossen/hafen-operator:0.1.0
+    - name: hafen-router
+      image: ghcr.io/sahidhossen/hafen-router:0.1.0
+  artifacthub.io/crds: |
+    - kind: ModelDeployment
+      version: v1alpha1
+      name: modeldeployments.serving.hafen.dev
+      displayName: ModelDeployment
+      description: One LLM served with autoscaling, scale to zero and canary rollouts.

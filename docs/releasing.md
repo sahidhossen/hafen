@@ -4,7 +4,7 @@ A release is a `vX.Y.Z` tag. Pushing the tag runs `.github/workflows/release.yml
 
 ## Steps
 
-1. Set `version` and `appVersion` in `charts/hafen/Chart.yaml` to `X.Y.Z`, write the release notes in `docs/release-notes/vX.Y.Z.md`, move the `Unreleased` entries in `CHANGELOG.md` under `X.Y.Z` with the date, and merge that change to `main`.
+1. Set `version` and `appVersion` in `charts/hafen/Chart.yaml` to `X.Y.Z` and the image tags in its `artifacthub.io/images` annotation, write the release notes in `docs/release-notes/vX.Y.Z.md`, move the `Unreleased` entries in `CHANGELOG.md` under `X.Y.Z` with the date, and merge that change to `main`.
 2. Wait until CI on `main` is green for that merge commit. Tag only after it passes.
 3. Tag the merge commit and push the tag:
 
