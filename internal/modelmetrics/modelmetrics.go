@@ -21,6 +21,7 @@ package modelmetrics
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -53,6 +54,12 @@ const (
 	// MetricColdStart is the seconds from the last scale from zero decision
 	// to the first ready pod.
 	MetricColdStart = "hafen_model_cold_start_seconds"
+	// MetricCostPerHour is the estimated cost of the ready GPU pods per
+	// hour, in the currency of the configured GPU price.
+	MetricCostPerHour = "hafen_model_cost_per_hour"
+	// MetricCostPerMillionTokens is the estimated cost of generating one
+	// million tokens at the current rate and cost per hour.
+	MetricCostPerMillionTokens = "hafen_model_cost_per_million_tokens"
 )
 
 const (
@@ -90,6 +97,37 @@ type Snapshot struct {
 	// TTFT holds the TTFT seconds per exported quantile.
 	TTFT       map[float64]float64
 	ErrorRatio *float64
+	// CostPerHour and CostPerMillionTokens are nil unless EstimateCost
+	// set them.
+	CostPerHour          *float64
+	CostPerMillionTokens *float64
+}
+
+// ValidateGPUPrice rejects a GPU price per hour that cannot be a price.
+// Zero is valid and turns the cost estimate off.
+func ValidateGPUPrice(price float64) error {
+	if price < 0 || math.IsNaN(price) || math.IsInf(price, 0) {
+		return fmt.Errorf("gpu price per hour must be a finite number of at least 0, got %v", price)
+	}
+	return nil
+}
+
+// EstimateCost fills the cost of s from the price of one GPU per hour and
+// the GPUs each pod gets. Call it after the rates are filled. It counts only
+// ready pods and leaves out node overhead, so it is an estimate. A price or
+// GPU count of 0 leaves the cost unknown, since a CPU model has no GPU price
+// to go by. The cost per token is unknown while no tokens are generated.
+func (s *Snapshot) EstimateCost(pricePerGPUHour float64, gpusPerPod int32) {
+	s.CostPerHour, s.CostPerMillionTokens = nil, nil
+	if pricePerGPUHour <= 0 || gpusPerPod <= 0 {
+		return
+	}
+	perHour := float64(s.ReadyReplicas) * float64(gpusPerPod) * pricePerGPUHour
+	s.CostPerHour = &perHour
+	if s.TokensPerSecond == nil || *s.TokensPerSecond <= 0 {
+		return
+	}
+	s.CostPerMillionTokens = new(perHour / (*s.TokensPerSecond * 3600) * 1e6)
 }
 
 // Window is what a version served between two collections, summed over its
@@ -132,6 +170,8 @@ type Recorder struct {
 	ttft      *prometheus.GaugeVec
 	errors    *prometheus.GaugeVec
 	coldStart *prometheus.GaugeVec
+	cost      *prometheus.GaugeVec
+	costToken *prometheus.GaugeVec
 }
 
 // NewRecorder creates the gauges and registers them with reg.
@@ -149,6 +189,8 @@ func NewRecorder(reg prometheus.Registerer) (*Recorder, error) {
 		ttft:      gauge(MetricTimeToFirstToken, "Router time to first token quantile over the last interval, per model version.", labelQuantile),
 		errors:    gauge(MetricErrorRatio, "Share of routed requests that failed over the last interval, per model version."),
 		coldStart: gauge(MetricColdStart, "Seconds from the last scale from zero decision to the first ready pod."),
+		cost:      gauge(MetricCostPerHour, "Estimated cost per hour of the ready GPU pods, per model version."),
+		costToken: gauge(MetricCostPerMillionTokens, "Estimated cost per million generated tokens, per model version."),
 	}
 	for _, c := range r.all() {
 		if err := reg.Register(c); err != nil {
@@ -159,7 +201,7 @@ func NewRecorder(reg prometheus.Registerer) (*Recorder, error) {
 }
 
 func (r *Recorder) all() []*prometheus.GaugeVec {
-	return []*prometheus.GaugeVec{r.desired, r.ready, r.waiting, r.kvCache, r.tokens, r.ttft, r.errors, r.coldStart}
+	return []*prometheus.GaugeVec{r.desired, r.ready, r.waiting, r.kvCache, r.tokens, r.ttft, r.errors, r.coldStart, r.cost, r.costToken}
 }
 
 // Record sets the series of k to s. Cold start is left alone, since it is
@@ -171,6 +213,8 @@ func (r *Recorder) Record(k Key, s Snapshot) {
 	setOrDelete(r.kvCache, k, s.KVCachePercent)
 	setOrDelete(r.tokens, k, s.TokensPerSecond)
 	setOrDelete(r.errors, k, s.ErrorRatio)
+	setOrDelete(r.cost, k, s.CostPerHour)
+	setOrDelete(r.costToken, k, s.CostPerMillionTokens)
 	for _, q := range quantiles {
 		values := append(k.values(), strconv.FormatFloat(q, 'g', -1, 64))
 		if v, ok := s.TTFT[q]; ok {

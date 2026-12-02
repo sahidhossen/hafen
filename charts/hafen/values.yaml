@@ -10,9 +10,10 @@ fullnameOverride: ""
 # -- Secrets for pulling the operator and router images.
 imagePullSecrets: []
 
-# -- Price of one GPU for one hour, in your currency, for example "2.50".
-# Reserved for the cost metrics (cost per hour and per 1M tokens), which are
-# coming soon. The operator does not read it yet.
+# -- Price of one GPU for one hour, in any currency, for example 2.50. When
+# set, the operator exports an estimated cost per hour and per 1M tokens for
+# each model version that runs on GPUs (--gpu-price-per-hour). Empty or 0
+# leaves the cost metrics out.
 gpuPricePerHour: ""
 
 operator:

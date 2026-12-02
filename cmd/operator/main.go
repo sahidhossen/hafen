@@ -77,6 +77,7 @@ func main() {
 	var routerMetricsPort int
 	var scaleDownDelay time.Duration
 	var weightDownloaderImage string
+	var gpuPricePerHour float64
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -113,10 +114,17 @@ func main() {
 		"The image of the init container that downloads model weights into the cache. It must have python3 "+
 			"and huggingface_hub. Empty skips the download: vLLM and custom runtimes then load from "+
 			"/models/hf/<org>/<name>/<revision> on the cache PVC, which must be filled ahead of time.")
+	flag.Float64Var(&gpuPricePerHour, "gpu-price-per-hour", 0,
+		"The price of one GPU for one hour, in any currency, for the cost estimate metrics. "+
+			"0 leaves the cost metrics out.")
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	if err := modelmetrics.ValidateGPUPrice(gpuPricePerHour); err != nil {
+		setupLog.Error(err, "Invalid --gpu-price-per-hour")
+		os.Exit(1)
+	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -234,9 +242,10 @@ func main() {
 		os.Exit(1)
 	}
 	if err := mgr.Add(&controller.ModelMetricsCollector{
-		Reader:        mgr.GetClient(),
-		Recorder:      modelMetrics,
-		RouterMetrics: router,
+		Reader:          mgr.GetClient(),
+		Recorder:        modelMetrics,
+		RouterMetrics:   router,
+		GPUPricePerHour: gpuPricePerHour,
 	}); err != nil {
 		setupLog.Error(err, "Failed to add model metrics collector")
 		os.Exit(1)

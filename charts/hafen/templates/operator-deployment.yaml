@@ -55,6 +55,9 @@ spec:
             - --router-metrics-port={{ .Values.router.metricsPort }}
             - --scale-down-delay={{ .Values.operator.scaleDownDelay }}
             - --weight-downloader-image={{ .Values.operator.weightDownloaderImage }}
+            {{- with .Values.gpuPricePerHour }}
+            - --gpu-price-per-hour={{ . }}
+            {{- end }}
             {{- with .Values.operator.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

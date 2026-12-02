@@ -28,6 +28,8 @@ is left out rather than reported as zero.
 | `hafen_model_time_to_first_token_seconds` | gauge | namespace, model, version, quantile | Time to first token as the router measures it, at the `0.5` and `0.95` quantiles of the requests that got their first token in the last interval. |
 | `hafen_model_error_ratio` | gauge | namespace, model, version | Share of the requests routed in the last interval that failed with a 5xx or a proxy error, from 0 to 1. |
 | `hafen_model_cold_start_seconds` | gauge | namespace, model, version | Seconds from the last scale from zero decision to the first ready stable pod. |
+| `hafen_model_cost_per_hour` | gauge | namespace, model, version | Estimated cost per hour of the ready pods. Only with a GPU price set and for versions with `resources.gpu` above 0. |
+| `hafen_model_cost_per_million_tokens` | gauge | namespace, model, version | Estimated cost of generating one million tokens at the current rate. Absent while the token rate is unknown or 0. |
 
 Example queries:
 
@@ -37,7 +39,28 @@ hafen_model_desired_replicas{model="chat"} - hafen_model_ready_replicas{model="c
 
 # p95 TTFT of the canary against the stable version
 hafen_model_time_to_first_token_seconds{model="chat", quantile="0.95"}
+
+# Estimated GPU spend per hour over all models
+sum(hafen_model_cost_per_hour)
 ```
+
+### Cost estimate
+
+Set the price of one GPU for one hour with the operator flag
+`--gpu-price-per-hour` (Helm value `gpuPricePerHour`). The price has no
+currency; the cost metrics are in whatever currency you use. The default, 0,
+leaves both cost metrics out, and a negative price stops the operator at
+startup.
+
+```text
+cost_per_hour             = ready replicas x resources.gpu x gpu price per hour
+cost_per_million_tokens   = cost_per_hour / (generation tokens per second x 3600) x 1,000,000
+```
+
+This is an estimate. It counts only ready GPU pods, so pods that are starting,
+CPU pods and the operator and router are left out, as is node overhead such as
+CPU, memory, disks and GPUs that sit idle on a node. A version scaled to zero
+reports a cost per hour of 0.
 
 ## Router
 

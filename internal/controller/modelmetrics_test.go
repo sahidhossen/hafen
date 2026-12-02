@@ -95,8 +95,9 @@ func TestModelMetricsCollector(t *testing.T) {
 	md := &servingv1alpha1.ModelDeployment{
 		Name: "chat", Namespace: "default",
 		Spec: servingv1alpha1.ModelDeploymentSpec{
-			Runtime: servingv1alpha1.RuntimeVLLM,
-			Model:   servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-0.6B"},
+			Runtime:   servingv1alpha1.RuntimeVLLM,
+			Model:     servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-0.6B"},
+			Resources: &servingv1alpha1.ResourcesSpec{GPU: 2},
 			Rollout: &servingv1alpha1.RolloutSpec{Canary: &servingv1alpha1.CanarySpec{
 				Model: servingv1alpha1.ModelSource{Source: "hf://Qwen/Qwen3-1.7B"}, Weight: 10,
 			}},
@@ -138,7 +139,7 @@ func TestModelMetricsCollector(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	collector := &ModelMetricsCollector{
 		Reader: c, Recorder: rec, Metrics: pods, RouterMetrics: routers,
-		Now: func() time.Time { return now },
+		Now: func() time.Time { return now }, GPUPricePerHour: 1.5,
 	}
 	ctx := context.Background()
 
@@ -151,6 +152,9 @@ func TestModelMetricsCollector(t *testing.T) {
 		modelmetrics.MetricReadyReplicas + stable:   2,
 		modelmetrics.MetricDesiredReplicas + canary: 1,
 		modelmetrics.MetricReadyReplicas + canary:   1,
+		// Ready pods x 2 GPUs x 1.5 per GPU hour.
+		modelmetrics.MetricCostPerHour + stable: 6,
+		modelmetrics.MetricCostPerHour + canary: 3,
 	}
 	with := func(extra map[string]float64) map[string]float64 {
 		out := maps.Clone(replicaGauges)
@@ -196,6 +200,8 @@ func TestModelMetricsCollector(t *testing.T) {
 				modelmetrics.MetricWaitingRequests + canary:                        0,
 				modelmetrics.MetricKVCacheUsage + canary:                           10,
 				modelmetrics.MetricGenerationTokensPerSecond + canary:              2,
+				modelmetrics.MetricCostPerMillionTokens + stable:                   6.0 / (6 * 3600) * 1e6,
+				modelmetrics.MetricCostPerMillionTokens + canary:                   3.0 / (2 * 3600) * 1e6,
 				modelmetrics.MetricErrorRatio + canary:                             0.25,
 				modelmetrics.MetricTimeToFirstToken + "{default/chat/canary/0.5}":  0.1 * 10 / 15,
 				modelmetrics.MetricTimeToFirstToken + "{default/chat/canary/0.95}": 1 + 1.5*4/5,
@@ -234,6 +240,7 @@ func TestModelMetricsCollector(t *testing.T) {
 			want: map[string]float64{
 				modelmetrics.MetricDesiredReplicas + stable:           3,
 				modelmetrics.MetricReadyReplicas + stable:             2,
+				modelmetrics.MetricCostPerHour + stable:               6,
 				modelmetrics.MetricWaitingRequests + stable:           2,
 				modelmetrics.MetricKVCacheUsage + stable:              70,
 				modelmetrics.MetricGenerationTokensPerSecond + stable: 0,

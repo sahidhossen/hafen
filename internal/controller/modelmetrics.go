@@ -57,6 +57,9 @@ type ModelMetricsCollector struct {
 	Interval time.Duration
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
+	// GPUPricePerHour is the price of one GPU for one hour. Zero leaves
+	// the cost series out.
+	GPUPricePerHour float64
 
 	// state is only written by the collection loop, after its version
 	// goroutines are done.
@@ -218,6 +221,7 @@ func (c *ModelMetricsCollector) collectVersion(
 		window.Requests, window.Errors, window.TTFT = float64(t.requests), float64(t.errors), t.ttft
 	}
 	window.Apply(&snap)
+	snap.EstimateCost(c.GPUPricePerHour, gpusPerPod(md))
 	c.Recorder.Record(modelmetrics.Key{Namespace: md.Namespace, Model: md.Name, Version: version}, snap)
 	return next, true, nil
 }
@@ -242,6 +246,15 @@ func versionProfile(md *servingv1alpha1.ModelDeployment, version string) (hafenr
 		return p, false, fmt.Errorf("build stable runtime profile: %w", err)
 	}
 	return p, true, nil
+}
+
+// gpusPerPod is the GPU count each pod of md asks for, the same number
+// containerResources sets as the nvidia.com/gpu limit. Both versions share it.
+func gpusPerPod(md *servingv1alpha1.ModelDeployment) int32 {
+	if md.Spec.Resources == nil {
+		return 0
+	}
+	return md.Spec.Resources.GPU
 }
 
 // podSnapshot sums the waiting requests of the pods that answered and takes
