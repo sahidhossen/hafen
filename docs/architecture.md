@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes how Hafen is built. Hafen is alpha: the API is `v1alpha1` and may change before v1. The reasons behind each choice are recorded as [architecture decisions](adr/README.md).
+This page describes how Hafen is built. Hafen is alpha: the API is `v1alpha1` and may change before v1. The reasons behind each choice are recorded as [architecture decisions](https://github.com/sahidhossen/hafen/blob/main/docs/adr/README.md).
 
 ## Overview
 
@@ -119,7 +119,7 @@ A single breach rolls the canary back: its weight goes to 0 at once, its pods ar
 
 For a worked example and how to read status and events, see the [canary rollout guide](canary-rollouts.md).
 
-On promotion the stable Deployment switches to the canary's model, traffic goes to 100% stable and the canary is removed. The operator never writes the spec, so GitOps tools stay in charge of it ([ADR 0013](adr/0013-status-only-promotion.md)). `status.lastRollout` records the promoted model and the `spec.model` it replaced, and the promoted model keeps serving for as long as `spec.model` is unchanged, whether `rollout.canary` stays, changes weight or is removed. Updating `spec.model` to the promoted version leaves the pods untouched; setting it to any other model rolls that model out. A decision is keyed on the canary's model only, so changing the weight never restarts or undoes it.
+On promotion the stable Deployment switches to the canary's model, traffic goes to 100% stable and the canary is removed. The operator never writes the spec, so GitOps tools stay in charge of it ([ADR 0013](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0013-status-only-promotion.md)). `status.lastRollout` records the promoted model and the `spec.model` it replaced, and the promoted model keeps serving for as long as `spec.model` is unchanged, whether `rollout.canary` stays, changes weight or is removed. Updating `spec.model` to the promoted version leaves the pods untouched; setting it to any other model rolls that model out. A decision is keyed on the canary's model only, so changing the weight never restarts or undoes it.
 
 ## Runtimes
 

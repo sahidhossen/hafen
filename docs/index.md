@@ -17,7 +17,7 @@ Serve open LLMs on your own Kubernetes cluster. Describe a model in one `ModelDe
 </div>
 
 !!! note "Status: alpha"
-    The API is `v1alpha1` and can change. GPU serving is implemented but has not been tested on real GPU hardware yet ([why](adr/0015-no-hardware-gpu-benchmark-for-v0-1.md)). The [benchmark](benchmark.md) is simulated. Images and the Helm chart are not published yet and come with v0.1.0. Until then, build from source as shown in [getting started](getting-started.md).
+    The API is `v1alpha1` and can change. GPU serving is implemented but has not been tested on real GPU hardware yet. The [benchmark](benchmark.md) is simulated. Images and the Helm chart are not published yet and come with v0.1.0. Until then, build from source as shown in [getting started](getting-started.md).
 
 ## The problem
 

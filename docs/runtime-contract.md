@@ -1,6 +1,6 @@
 # Runtime contract
 
-A `custom` runtime lets you serve any model with your own container image. This page lists what Hafen gives that container, what the container must provide, and walks through Hugging Face Text Embeddings Inference (TEI) as a working example. The reasoning behind the contract is in [ADR 0008](adr/0008-runtime-contract.md), [0012](adr/0012-served-model-name-for-custom-runtimes.md) and [0014](adr/0014-weight-download-init-container.md).
+A `custom` runtime lets you serve any model with your own container image. This page lists what Hafen gives that container, what the container must provide, and walks through Hugging Face Text Embeddings Inference (TEI) as a working example. The reasoning behind the contract is in [ADR 0008](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0008-runtime-contract.md), [0012](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0012-served-model-name-for-custom-runtimes.md) and [0014](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0014-weight-download-init-container.md).
 
 A minimal custom runtime:
 
@@ -139,7 +139,7 @@ spec:
     revision: 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
 ```
 
-The init container downloads this revision to `/models/hf/Qwen/Qwen3-Embedding-0.6B/97b0c614...` and exports that path as `MODEL_PATH`. A commit hash pins the weights. A branch such as `main` is frozen at the commit of its first download ([ADR 0014](adr/0014-weight-download-init-container.md)).
+The init container downloads this revision to `/models/hf/Qwen/Qwen3-Embedding-0.6B/97b0c614...` and exports that path as `MODEL_PATH`. A commit hash pins the weights. A branch such as `main` is frozen at the commit of its first download ([ADR 0014](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0014-weight-download-init-container.md)).
 
 ```yaml
   engine:

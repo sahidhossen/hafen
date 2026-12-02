@@ -7,6 +7,11 @@ edit_uri: edit/main/docs/
 copyright: Apache License 2.0
 strict: true
 
+# Architecture decision records stay in the repository for contributors and
+# are linked on GitHub, not published as site pages.
+exclude_docs: |
+  adr/
+
 theme:
   name: material
   palette:
@@ -89,23 +94,6 @@ nav:
       - Helm chart values: reference/helm-values.md
   - Benchmark: benchmark.md
   - Project:
-      - Architecture decisions:
-          - Index: adr/README.md
-          - "0001 Record architecture decisions": adr/0001-record-architecture-decisions.md
-          - "0002 Go, Kubebuilder, controller-runtime": adr/0002-go-kubebuilder-controller-runtime.md
-          - "0003 Single ModelDeployment CRD": adr/0003-single-modeldeployment-crd.md
-          - "0004 Scale on queue depth": adr/0004-scale-on-queue-depth-in-operator.md
-          - "0005 Scrape metrics directly": adr/0005-scrape-metrics-directly.md
-          - "0006 Shared Go router": adr/0006-shared-go-router.md
-          - "0007 Canary analysis in the operator": adr/0007-canary-analysis-in-operator.md
-          - "0008 Runtime contract": adr/0008-runtime-contract.md
-          - "0009 Per-model weight cache": adr/0009-per-model-weight-cache-pvc.md
-          - "0010 Testing strategy": adr/0010-testing-strategy.md
-          - "0011 Fractional limits as percent": adr/0011-fractional-limits-as-integer-percent.md
-          - "0012 Served model name": adr/0012-served-model-name-for-custom-runtimes.md
-          - "0013 Status-only promotion": adr/0013-status-only-promotion.md
-          - "0014 Weight download init container": adr/0014-weight-download-init-container.md
-          - "0015 No hardware GPU benchmark for v0.1": adr/0015-no-hardware-gpu-benchmark-for-v0-1.md
       - Releasing: releasing.md
       - Contributing: project/CONTRIBUTING.md
       - Security: project/SECURITY.md

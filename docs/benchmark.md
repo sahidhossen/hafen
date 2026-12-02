@@ -1,7 +1,7 @@
 # Benchmark: Hafen vs a CPU-utilisation HPA
 
 > [!IMPORTANT]
-> **Simulated, not measured on a GPU.** These numbers come from a local kind cluster where Hafen's mock runtime stands in for a GPU model server. They show how each autoscaler reacts to the same bursty load. They say nothing about model speed, GPU memory or real cold-start times. Why there is no hardware run for v0.1.0 is in [ADR 0015](adr/0015-no-hardware-gpu-benchmark-for-v0-1.md).
+> **Simulated, not measured on a GPU.** These numbers come from a local kind cluster where Hafen's mock runtime stands in for a GPU model server. They show how each autoscaler reacts to the same bursty load. They say nothing about model speed, GPU memory or real cold-start times. Why there is no hardware run for v0.1.0 is in [ADR 0015](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0015-no-hardware-gpu-benchmark-for-v0-1.md).
 
 ## Method
 

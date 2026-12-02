@@ -41,7 +41,7 @@ The canary model must differ from `spec.model` in `source` or `revision`. The AP
 | `rollout.analysis.maxErrorRatePercent` | `2` | Highest allowed share of failed requests, as a whole percent from 0 to 100. `0` rolls back on any failed request. |
 | `rollout.analysis.promoteAfter` | `10m` | How long the canary must stay healthy before promotion. |
 
-Limits are whole percents, not fractions ([ADR 0011](adr/0011-fractional-limits-as-integer-percent.md)). The smallest error rate limit you can set above zero is 1%.
+Limits are whole percents, not fractions ([ADR 0011](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0011-fractional-limits-as-integer-percent.md)). The smallest error rate limit you can set above zero is 1%.
 
 ## How traffic shifts
 
@@ -147,7 +147,7 @@ kubectl get events --field-selector involvedObject.name=support-bot,reason=Promo
 
 ## After Promoted
 
-The canary is now the stable version, and traffic is back to 100/0 on it. Hafen does not edit your spec, so tools such as Argo CD or Flux do not fight it ([ADR 0013](adr/0013-status-only-promotion.md)). The result is in `status.lastRollout`:
+The canary is now the stable version, and traffic is back to 100/0 on it. Hafen does not edit your spec, so tools such as Argo CD or Flux do not fight it ([ADR 0013](https://github.com/sahidhossen/hafen/blob/main/docs/adr/0013-status-only-promotion.md)). The result is in `status.lastRollout`:
 
 ```yaml
 status:
