@@ -1,0 +1,1 @@
+{"profile":"burst","requests":140,"ok":140,"failed":0,"error_rate":0,"duration_seconds":121.0,"send_duration_seconds":120,"interrupted":false,"ttft_seconds":{"p50":0.19,"p95":2.3,"max":3.1},"latency_seconds":{"p50":4,"p95":7.5,"max":9},"output_tokens":35840,"output_tokens_per_second":296.2,"decode_tokens_per_second":{"p50":47.9,"p95":54.8,"max":56}}

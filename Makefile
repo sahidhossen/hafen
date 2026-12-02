@@ -87,6 +87,10 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 lint: golangci-lint ## Run golangci-lint linter
 	"$(GOLANGCI_LINT)" run
 
+.PHONY: bench-lint
+bench-lint: ## Check the GPU benchmark scripts with shellcheck (set SHELLCHECK if it is not on PATH).
+	"$(SHELLCHECK)" -x bench/gpu/*.sh
+
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 	"$(GOLANGCI_LINT)" run --fix
@@ -427,6 +431,8 @@ CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
 CHAINSAW ?= $(LOCALBIN)/chainsaw
 KIND ?= $(LOCALBIN)/kind
 HELM ?= $(LOCALBIN)/helm
+# SHELLCHECK comes from PATH; the GitHub Ubuntu runners ship it.
+SHELLCHECK ?= shellcheck
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1

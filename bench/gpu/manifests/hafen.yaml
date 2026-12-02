@@ -1,0 +1,32 @@
+# Hafen setup: one ModelDeployment behind the Hafen router. It scales on
+# vLLM queue depth and KV cache usage and scales to zero when idle.
+#
+# bench.sh replaces the model, revision and maxReplicas below. The model and
+# engine flags must stay the same as in baseline.yaml; bench_test.go checks it.
+apiVersion: serving.hafen.dev/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: bench-llm
+spec:
+  runtime: vllm
+  model:
+    source: hf://mistralai/Mistral-7B-Instruct-v0.3
+    revision: main
+  engine:
+    args:
+      - --max-model-len
+      - "8192"
+  resources:
+    gpu: 1
+    memory: 24Gi
+  cache:
+    size: 60Gi
+  hfTokenSecretRef:
+    name: hf-token
+  scaling:
+    minReplicas: 0
+    maxReplicas: 1
+    targetQueueDepth: 5
+    maxKvCacheUsagePercent: 80
+    scaleToZeroAfter: 2m
+    coldStartTimeout: 15m

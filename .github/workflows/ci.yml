@@ -30,6 +30,8 @@ jobs:
         run: make lint
       - name: Lint the Helm chart
         run: make helm-lint
+      - name: Check the GPU benchmark scripts
+        run: make bench-lint
 
   verify:
     name: Verify generated files

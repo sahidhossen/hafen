@@ -1,0 +1,122 @@
+# Baseline setup: the same vLLM image, model and flags as hafen.yaml, run as
+# a plain Deployment and Service with a HorizontalPodAutoscaler on CPU
+# utilisation, the way many clusters scale model servers today.
+#
+# bench.sh replaces the model, revision and maxReplicas below.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bench-llm-baseline-cache
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 60Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bench-llm-baseline
+  labels:
+    app.kubernetes.io/name: bench-llm-baseline
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bench-llm-baseline
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bench-llm-baseline
+    spec:
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.34.0
+          args:
+            - mistralai/Mistral-7B-Instruct-v0.3
+            - --revision
+            - main
+            - --served-model-name
+            - bench-llm
+            - --port
+            - "8000"
+            - --max-model-len
+            - "8192"
+          env:
+            - name: HF_HOME
+              value: /models
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-token
+                  key: HF_TOKEN
+          ports:
+            - name: http
+              containerPort: 8000
+          resources:
+            # The HPA needs a CPU request to compute utilisation.
+            requests:
+              cpu: "4"
+              memory: 24Gi
+              nvidia.com/gpu: "1"
+            limits:
+              memory: 24Gi
+              nvidia.com/gpu: "1"
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 90
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          volumeMounts:
+            - name: cache
+              mountPath: /models
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        # Replicas share one local-path volume: the benchmark node is a
+        # single k3s node, so ReadWriteOnce allows it.
+        - name: cache
+          persistentVolumeClaim:
+            claimName: bench-llm-baseline-cache
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bench-llm-baseline
+spec:
+  selector:
+    app.kubernetes.io/name: bench-llm-baseline
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bench-llm-baseline
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: bench-llm-baseline
+  minReplicas: 1
+  maxReplicas: 1
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60

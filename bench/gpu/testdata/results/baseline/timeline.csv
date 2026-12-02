@@ -1,0 +1,4 @@
+t_seconds,desired,ready,gpu_pods
+0,1,1,1
+60,1,1,1
+120,1,1,1

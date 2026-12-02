@@ -37,3 +37,6 @@ go.work
 
 # Build output
 dist/
+
+# GPU benchmark results
+bench/gpu/results/
