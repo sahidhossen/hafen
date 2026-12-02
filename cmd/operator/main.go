@@ -196,6 +196,11 @@ func main() {
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "c85df080.hafen.dev",
+		// Safe because the process exits as soon as Start returns, and the
+		// manager stops every leader runnable before it releases the lease.
+		// Upgrades then hand over at once instead of waiting for the lease to
+		// expire.
+		LeaderElectionReleaseOnCancel: true,
 		// The scaler lists model pods; caching only Hafen's pods keeps the
 		// operator from holding every pod of the cluster in memory.
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
