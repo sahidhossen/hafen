@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,9 @@ const (
 	// DefaultMaxBodyBytes bounds request bodies so a bad client cannot
 	// exhaust memory.
 	DefaultMaxBodyBytes = 10 << 20
+	// DefaultBodyReadTimeout bounds how long a client may take to send its
+	// request body, so a slow client cannot hold a goroutine and a buffer.
+	DefaultBodyReadTimeout = 30 * time.Second
 	// DefaultRetryAfter is sent with 503 when a model has no ready endpoint.
 	DefaultRetryAfter = 5 * time.Second
 	// DefaultColdStartTimeout is how long a request is held for a model
@@ -86,7 +90,10 @@ type Config struct {
 	PickVersion  VersionPicker
 	Observer     Observer
 	MaxBodyBytes int64
-	RetryAfter   time.Duration
+	// BodyReadTimeout bounds reading the request body. It covers only the
+	// body, not the held or streamed response that follows.
+	BodyReadTimeout time.Duration
+	RetryAfter      time.Duration
 	// MaxPendingPerModel bounds the requests held for one model while it
 	// has no ready endpoint. Requests beyond it get 503 at once.
 	MaxPendingPerModel int
@@ -126,6 +133,9 @@ func New(cfg Config) (*Router, error) {
 	}
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if cfg.BodyReadTimeout <= 0 {
+		cfg.BodyReadTimeout = DefaultBodyReadTimeout
 	}
 	if cfg.RetryAfter <= 0 {
 		cfg.RetryAfter = DefaultRetryAfter
@@ -216,16 +226,39 @@ func (rt *Router) serveModels(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// readBody reads the request body under BodyReadTimeout. The deadline is
+// cleared afterwards, since the connection then stays open for the hold at
+// zero and the response stream, which may both take minutes.
+func (rt *Router) readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(rt.cfg.BodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return nil, fmt.Errorf("set body read deadline: %w", err)
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, rt.cfg.MaxBodyBytes))
+	if err != nil {
+		return nil, err
+	}
+	if err := rc.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return nil, fmt.Errorf("clear body read deadline: %w", err)
+	}
+	return body, nil
+}
+
 func (rt *Router) serveInference(w http.ResponseWriter, r *http.Request) {
 	if !rt.ready(w) {
 		return
 	}
 	ctx := r.Context()
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, rt.cfg.MaxBodyBytes))
+	body, err := rt.readBody(w, r)
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			rt.writeError(w, http.StatusRequestEntityTooLarge,
 				fmt.Sprintf("request body is larger than %d bytes", rt.cfg.MaxBodyBytes), "", codeBodyTooLarge)
+			return
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			rt.writeError(w, http.StatusRequestTimeout,
+				fmt.Sprintf("request body not received within %s", rt.cfg.BodyReadTimeout), "", codeBodyTimeout)
 			return
 		}
 		rt.writeError(w, http.StatusBadRequest, "failed to read request body", "", "")

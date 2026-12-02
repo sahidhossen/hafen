@@ -50,17 +50,23 @@ const (
 	// shutdownTimeout lets in-flight requests, often long streams, finish.
 	shutdownTimeout   = 30 * time.Second
 	readHeaderTimeout = 10 * time.Second
+	// idleTimeout closes keep-alive connections that send nothing. There is
+	// no WriteTimeout: held requests and streams may run for minutes.
+	idleTimeout = 120 * time.Second
 )
 
 func main() {
 	var listenAddr, metricsAddr string
 	var maxBodyBytes int64
+	var bodyReadTimeout time.Duration
 	var maxPending int
 	flag.StringVar(&listenAddr, "listen-address", ":8080", "The address the OpenAI-compatible proxy listens on.")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":9090",
 		"The address the metrics endpoint binds to. Set 0 to disable it.")
 	flag.Int64Var(&maxBodyBytes, "max-body-bytes", router.DefaultMaxBodyBytes,
 		"The largest request body the proxy accepts, in bytes.")
+	flag.DurationVar(&bodyReadTimeout, "body-read-timeout", router.DefaultBodyReadTimeout,
+		"How long a client may take to send its request body. Slower requests get 408.")
 	flag.IntVar(&maxPending, "max-pending-per-model", router.DefaultMaxPendingPerModel,
 		"The most requests held for one model while it scales up from zero. Further requests get 503.")
 	opts := logging.Options()
@@ -70,13 +76,13 @@ func main() {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	log := ctrl.Log.WithName("router")
 
-	if err := run(listenAddr, metricsAddr, maxBodyBytes, maxPending); err != nil {
+	if err := run(listenAddr, metricsAddr, maxBodyBytes, bodyReadTimeout, maxPending); err != nil {
 		log.Error(err, "Router failed")
 		os.Exit(1)
 	}
 }
 
-func run(listenAddr, metricsAddr string, maxBodyBytes int64, maxPending int) error {
+func run(listenAddr, metricsAddr string, maxBodyBytes int64, bodyReadTimeout time.Duration, maxPending int) error {
 	log := ctrl.Log.WithName("router")
 
 	scheme := runtime.NewScheme()
@@ -117,6 +123,7 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64, maxPending int) err
 		PickVersion:        router.WeightedPicker(nil),
 		Observer:           metrics,
 		MaxBodyBytes:       maxBodyBytes,
+		BodyReadTimeout:    bodyReadTimeout,
 		MaxPendingPerModel: maxPending,
 		Ready:              ready.Load,
 		Log:                log,
@@ -147,6 +154,7 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64, maxPending int) err
 		Addr:              listenAddr,
 		Handler:           rt,
 		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 	if err := mgr.Add(&httpServer{name: "proxy", srv: srv, drain: rt.Drain, log: log}); err != nil {
 		return fmt.Errorf("add proxy server: %w", err)
@@ -162,7 +170,8 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64, maxPending int) err
 		}
 	}
 
-	log.Info("Starting router", "listenAddress", listenAddr, "metricsAddress", metricsAddr, "maxBodyBytes", maxBodyBytes)
+	log.Info("Starting router", "listenAddress", listenAddr, "metricsAddress", metricsAddr, "maxBodyBytes", maxBodyBytes,
+		"bodyReadTimeout", bodyReadTimeout)
 	if err := mgr.Start(ctx); err != nil {
 		return fmt.Errorf("run manager: %w", err)
 	}

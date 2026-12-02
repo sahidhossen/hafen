@@ -18,6 +18,7 @@ const (
 	codeNotReady        = "router_not_ready"
 	codeInvalidJSON     = "invalid_json"
 	codeBodyTooLarge    = "request_too_large"
+	codeBodyTimeout     = "request_timeout"
 	codeNoReadyEndpoint = "model_unavailable"
 	codeUpstream        = "upstream_error"
 	codeTooManyPending  = "model_overloaded"

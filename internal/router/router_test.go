@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -504,5 +505,40 @@ func TestRouterNotReady(t *testing.T) {
 				t.Fatalf("got error %+v, want code %s", e, codeNotReady)
 			}
 		})
+	}
+}
+
+func TestRouterBodyReadTimeout(t *testing.T) {
+	dir := &fakeDirectory{models: []Model{model("a", "llama")}}
+	srv, _ := newRouter(t, dir, func(c *Config) { c.BodyReadTimeout = 200 * time.Millisecond })
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", hostOf(t, srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	// The body promises 100 bytes and sends 10, then stalls.
+	req := "POST /v1/chat/completions HTTP/1.1\r\nHost: router\r\nContent-Type: application/json\r\n" +
+		"Content-Length: 100\r\n\r\n{\"model\":\""
+	if _, err := io.WriteString(conn, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("got response after %s, want it soon after the 200ms deadline", elapsed)
+	}
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("got status %d, want 408", resp.StatusCode)
+	}
+	if e := decodeError(t, resp); e.Code == nil || *e.Code != codeBodyTimeout {
+		t.Errorf("got error %+v, want code %s", e, codeBodyTimeout)
 	}
 }
