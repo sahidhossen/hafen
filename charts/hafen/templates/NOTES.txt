@@ -1,5 +1,9 @@
 Hafen {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
 
+The router has no authentication. Any client that reaches it can call every
+ModelDeployment in every namespace, and /v1/models lists them all. Keep it on
+a trusted network or put it behind your own gateway that handles auth.
+
 The OpenAI-compatible endpoint for every ModelDeployment is:
 
   http://{{ include "hafen.router.fullname" . }}.{{ .Release.Namespace }}.svc{{ if ne (int .Values.router.service.port) 80 }}:{{ .Values.router.service.port }}{{ end }}/v1

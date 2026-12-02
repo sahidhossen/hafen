@@ -5,12 +5,18 @@ A release is a `vX.Y.Z` tag. Pushing the tag runs `.github/workflows/release.yml
 ## Steps
 
 1. Set `version` and `appVersion` in `charts/hafen/Chart.yaml` to `X.Y.Z` and merge that change to `main`.
-2. Tag the merge commit and push the tag:
+2. Wait until CI on `main` is green for that merge commit. Tag only after it passes.
+3. Tag the merge commit and push the tag:
 
    ```bash
    git tag vX.Y.Z
    git push origin vX.Y.Z
    ```
+
+4. On the first release only, once the release workflow has run: GHCR creates packages private, so set each one to public in its package settings and link it to the repository:
+   - `hafen-operator`
+   - `hafen-router`
+   - `charts/hafen` (the chart)
 
 ## What the workflow does
 
@@ -32,7 +38,3 @@ helm install hafen oci://ghcr.io/sahidhossen/charts/hafen --version X.Y.Z
 ## Dry run
 
 Run the workflow from the Actions tab (or `gh workflow run release.yml --ref <branch>`) with `dry_run` left at `true`. It uses the version in `Chart.yaml` as the tag, builds both images for both architectures and packages the chart. It pushes no image or chart and creates no release.
-
-## First release
-
-GHCR packages are created private. After the first push, set each package's visibility to public in the package settings and link it to the repository.
