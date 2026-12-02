@@ -1,29 +1,57 @@
 # Hafen
 
-Hafen is a Kubernetes operator for serving open LLMs on your own cluster. You describe a model in one `ModelDeployment` resource, and Hafen runs it, scales it on real LLM load and rolls out new versions safely.
+Hafen is a Kubernetes operator for serving open LLMs on your own cluster. You describe a model in one `ModelDeployment` resource. Hafen runs it, scales it on queue depth and KV cache usage, gives it one OpenAI-compatible endpoint, and rolls out new versions as canaries with automatic rollback.
 
-> **Status: pre-alpha.** Hafen is not ready for use yet. The API will change. Follow the [milestones](https://github.com/sahidhossen/hafen/milestones) to see progress.
+> **Status: pre-1.0.** The API is `v1alpha1` and can change. Images and the Helm chart are not published yet and come with v0.1.0. Until then, build from source as shown in [getting started](docs/getting-started.md).
 
 ## Why
 
-Running your own models keeps data private and avoids per-token pricing, but serving them well on Kubernetes is hard:
+Running your own models keeps data private and avoids per-token pricing. Serving them well on Kubernetes is harder than serving a web app:
 
-- **CPU is the wrong scaling signal.** A GPU can look busy while users wait, or idle while requests pile up.
-- **Model upgrades are risky.** New versions come out every few weeks, and swapping one in can break production.
-- **Existing platforms are large.** They often need a service mesh, a gateway and a platform team.
+- **CPU is the wrong scaling signal.** A GPU can look busy while users wait, or idle while requests pile up. Hafen scales on waiting requests and KV cache usage.
+- **GPUs are expensive when idle.** Hafen can scale a model to zero. The router holds incoming requests until a pod is ready, so callers wait instead of failing.
+- **Model upgrades are risky.** Hafen sends a share of traffic to the new version, compares it with the old one, and removes it if it breaches a limit.
+- **Runtimes differ.** vLLM is built in. Any server with an OpenAI-compatible API can run through the [runtime contract](docs/runtime-contract.md).
 
-## Planned features
+## Architecture
 
-- One CRD, `ModelDeployment`, to deploy a model
-- Install with one `helm install`, no service mesh or extra gateway
-- Autoscaling on queue depth and KV cache usage, including scale to zero
-- Canary rollouts between model versions with automatic rollback
-- vLLM and custom model servers, with Hugging Face TEI as a tested example
-- One OpenAI-compatible endpoint for all models
-- Prometheus metrics, Kubernetes events that explain every scaling and rollout decision, and a Grafana dashboard
-- Runs on a single GPU, or on CPU for testing
+```mermaid
+flowchart LR
+    apps["Applications<br/>OpenAI API"] --> router
+    md["ModelDeployment"] --> op
+    router["Router<br/>routes by model,<br/>splits canary traffic,<br/>holds requests at zero"]
+    op["Operator<br/>creates workloads,<br/>scales, analyses canaries"]
+    router --> stable["Model pods<br/>stable"]
+    router --> canary["Model pods<br/>canary"]
+    op -- "manages" --> stable
+    op -- "manages" --> canary
+    stable -- "scraped metrics" --> op
+    canary -- "scraped metrics" --> op
+    router -- "pending requests" --> op
+    stable -. "optional" .-> prom["Prometheus + Grafana"]
+    router -.-> prom
+    op -.-> prom
+```
 
-A planned `ModelDeployment` looks like this:
+The operator scrapes pod metrics itself. It does not need Prometheus. See [architecture](docs/architecture.md) for the request path and control path.
+
+## Quick start
+
+You need Docker, kubectl, Helm and make. The guide uses a mock runtime, so there is no GPU and no model download.
+
+```bash
+make kind-up
+make kind-load
+helm install hafen charts/hafen --namespace hafen-system --create-namespace \
+  -f test/helm/values-kind.yaml \
+  --set operator.image.repository=hafen-operator --set operator.image.tag=dev \
+  --set router.image.repository=hafen-router --set router.image.tag=dev
+kubectl apply -f config/samples/serving_v1alpha1_modeldeployment_mock.yaml
+```
+
+Then send a request, watch scale to zero and try a real model in [docs/getting-started.md](docs/getting-started.md).
+
+A `ModelDeployment` looks like this:
 
 ```yaml
 apiVersion: serving.hafen.dev/v1alpha1
@@ -43,22 +71,62 @@ spec:
   rollout:
     canary:
       model:
-        source: hf://Qwen/Qwen3.5-0.8B
+        source: hf://Qwen/Qwen3-0.6B
+        revision: v2
       weight: 10
 ```
 
-## When to use something else
+## Features
 
-Hafen targets small teams running 1 to 8 GPUs who want something they can install in minutes and read in an afternoon. Other projects are a better fit when:
+- One CRD, `ModelDeployment`, per model
+- Install with one `helm install`. No service mesh, gateway, KEDA or Prometheus adapter
+- One OpenAI-compatible endpoint for all models, with streaming
+- Autoscaling on queue depth and KV cache usage, including scale to zero
+- The router holds requests while a model starts from zero
+- Canary rollouts with automatic analysis (p95 time to first token, error rate), promotion and rollback
+- vLLM, and custom runtimes through a small contract. Text Embeddings Inference is the tested example
+- A per-model weight cache on a PersistentVolumeClaim
+- Kubernetes events that explain each scaling and rollout decision
+- Runs on one GPU, or on CPU for testing
+
+## Monitoring
+
+Hafen exposes metrics in Prometheus format from the operator and the router. Prometheus and Grafana are optional, and the operator never depends on them. The chart can create a ServiceMonitor and PodMonitor (`serviceMonitor.enabled`), and a Grafana dashboard ships in the chart. See [docs/metrics.md](docs/metrics.md).
+
+## Compared with other tools
+
+This is a short summary. Each project moves fast, so check its documentation.
+
+| | Hafen | KServe | KubeAI | Plain HPA |
+| --- | --- | --- | --- | --- |
+| Scope | LLM serving | Many model types, not only LLMs | LLM serving | Any workload |
+| LLM-aware scaling (queue depth, KV cache) | Built in | Not built in | Not built in | Not built in. Custom metrics need a metrics adapter |
+| Scale to zero with held requests | Built in | Not built in | Built in | Not by default |
+| Canary with automatic rollback | Built in | Not built in. Canary traffic split is available | Not built in | Not built in |
+| Needs a service mesh or gateway | No | Depends on the install mode | No | No |
+| Model server | vLLM and custom runtimes | Many | vLLM and others | Any |
+
+Hafen is built for small teams running 1 to 8 GPUs who want something they can install in minutes and read in an afternoon. Other projects fit better when:
 
 - **[llm-d](https://github.com/llm-d/llm-d)**: you serve large models across many nodes, or want prefill and decode split onto separate pods.
-- **[KServe](https://github.com/kserve/kserve)**: you serve many kinds of models, not only LLMs, and need enterprise features.
-- **[KubeAI](https://github.com/kubeai-project/kubeai)**: you want simple LLM serving with scale from zero and do not need canary rollouts with automatic rollback.
+- **[KServe](https://github.com/kserve/kserve)**: you serve many kinds of models, not only LLMs, and need its wider feature set.
+- **[KubeAI](https://github.com/kubeai-project/kubeai)**: you want simple LLM serving with scale from zero and do not need canary rollouts.
 
-## Guides
+## Documentation
 
-- [Canary rollouts](docs/canary-rollouts.md)
-- [Demo: a coding agent on Hafen](docs/demo-coding-agent.md)
+| Doc | What it covers |
+| --- | --- |
+| [Getting started](docs/getting-started.md) | Install on kind, first model, first request |
+| [Architecture](docs/architecture.md) | Components, request path, control path |
+| [Canary rollouts](docs/canary-rollouts.md) | Start, watch and roll back a rollout |
+| [Runtime contract](docs/runtime-contract.md) | Run your own model server |
+| [CRD reference](docs/crd-reference.md) | Every `ModelDeployment` field |
+| [Metrics](docs/metrics.md) | Prometheus metrics and the Grafana dashboard |
+| [Helm chart](charts/hafen/README.md) | Chart values |
+| [TEI embeddings example](examples/tei-embeddings/README.md) | A non-vLLM runtime |
+| [Coding agent demo](docs/demo-coding-agent.md) | Point a coding agent at Hafen |
+| [Architecture decisions](docs/adr/README.md) | Why Hafen is built this way |
+| [Releasing](docs/releasing.md) | How releases are cut |
 
 ## Contributing
 
