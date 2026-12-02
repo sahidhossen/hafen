@@ -19,6 +19,10 @@ Serve open LLMs on your own Kubernetes cluster. Describe a model in one `ModelDe
 !!! note "Status: alpha"
     The API is `v1alpha1` and can change. GPU serving is implemented but has not been tested on real GPU hardware yet. The [benchmark](benchmark.md) is simulated. The latest release is [v0.1.0](https://github.com/sahidhossen/hafen/releases/tag/v0.1.0).
 
+![Hafen demo: deploy a model, stream a response, scale to zero, hold a request through a cold start, and roll back a bad canary](assets/hafen-demo.gif)
+
+Hafen v0.1.0 on kind with the mock model server, so no GPU. Waits are shortened; the timings shown are real.
+
 ## The problem
 
 - **CPU is the wrong scaling signal.** A GPU can look busy while users wait, or idle while requests pile up. Hafen scales on waiting requests and KV cache usage.

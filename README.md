@@ -6,6 +6,10 @@ Documentation: https://sahidhossen.github.io/hafen/
 
 > **Status: alpha.** The latest release is [v0.1.0](https://github.com/sahidhossen/hafen/releases/tag/v0.1.0). The API is `v1alpha1` and can change before v1.
 
+![Hafen demo: deploy a model, stream a response, scale to zero, hold a request through a cold start, and roll back a bad canary](docs/assets/hafen-demo.gif)
+
+The demo runs v0.1.0 from GHCR on kind with Hafen's mock model server, so it needs no GPU. Waits are shortened; the timings shown are real.
+
 ## Why
 
 Running your own models keeps data private and avoids per-token pricing. Serving them well on Kubernetes is harder than serving a web app:
