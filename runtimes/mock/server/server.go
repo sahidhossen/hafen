@@ -343,15 +343,18 @@ func (s *Server) injectError() bool {
 	return s.rand.Float64() < s.cfg.ErrorRate
 }
 
-// generate produces g.tokens filler tokens, calling emit for each one as it
-// is produced, and returns the full text. The first token arrives after
-// Config.TTFT when set, the rest at Config.TokensPerSecond. It stops early
-// when ctx is done.
+// generate produces g.tokens tokens, calling emit for each one as it is
+// produced, and returns the full text. The tokens are the words of
+// Config.ResponseText in order, repeating, when it is set, and filler
+// tokens otherwise. The first token arrives after Config.TTFT when set,
+// the rest at Config.TokensPerSecond. It stops early when ctx is done.
 func (s *Server) generate(ctx context.Context, g generation, emit func(token string) error) (string, error) {
 	var interval time.Duration
 	if s.cfg.TokensPerSecond > 0 {
 		interval = time.Duration(float64(time.Second) / s.cfg.TokensPerSecond)
 	}
+
+	words := strings.Fields(s.cfg.ResponseText)
 
 	var b strings.Builder
 	for i := range g.tokens {
@@ -363,6 +366,9 @@ func (s *Server) generate(ctx context.Context, g generation, emit func(token str
 			return "", err
 		}
 		token := "token" + strconv.Itoa(i)
+		if len(words) > 0 {
+			token = words[i%len(words)]
+		}
 		if i > 0 {
 			token = " " + token
 		}
