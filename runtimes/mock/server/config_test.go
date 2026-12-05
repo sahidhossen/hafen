@@ -24,6 +24,7 @@ func TestConfigFromEnv(t *testing.T) {
 				EnvPort:              "9000",
 				EnvModelName:         "llama-3-8b",
 				EnvOutputTokens:      "32",
+				EnvResponseText:      "hello readable world",
 				EnvTokensPerSecond:   "12.5",
 				EnvTTFT:              "250ms",
 				EnvErrorRate:         "0.25",
@@ -32,7 +33,7 @@ func TestConfigFromEnv(t *testing.T) {
 				EnvStartupDelay:      "3s",
 			},
 			want: Config{
-				Port: 9000, ModelName: "llama-3-8b", OutputTokens: 32, TokensPerSecond: 12.5,
+				Port: 9000, ModelName: "llama-3-8b", OutputTokens: 32, ResponseText: "hello readable world", TokensPerSecond: 12.5,
 				TTFT: 250 * time.Millisecond, ErrorRate: 0.25, MaxConcurrency: 4,
 				KVCachePerRequest: 0.2, StartupDelay: 3 * time.Second,
 			},

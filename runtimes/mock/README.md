@@ -56,6 +56,7 @@ startup with an error naming the variable.
 | `MOCK_MODEL_NAME` | `SERVED_MODEL_NAME`, else `mock-model` | Model id reported by `/v1/models`, required in requests and used as the `model_name` metric label. Requests for any other model get a 404. |
 | `SERVED_MODEL_NAME` | unset | Set by Hafen on every `custom` runtime to the ModelDeployment name. Used as the model id when `MOCK_MODEL_NAME` is unset. |
 | `MOCK_OUTPUT_TOKENS` | `16` | Tokens generated per response, unless `max_tokens` is lower. |
+| `MOCK_RESPONSE_TEXT` | unset | When set, streamed word by word in place of the filler tokens, repeating from the start when a response needs more tokens than it has words. Unset keeps the filler tokens. |
 | `MOCK_TOKENS_PER_SECOND` | `0` | Pace of token generation, for streaming and non-streaming responses. `0` means no delay. |
 | `MOCK_TTFT` | `0s` | Time to first token, as a Go duration such as `200ms`. When set, it replaces the per-token delay for the first token. |
 | `MOCK_ERROR_RATE` | `0` | Fraction of completion requests, from `0` to `1`, answered with a 500 and an OpenAI-style error. |
