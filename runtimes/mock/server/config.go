@@ -17,6 +17,7 @@ const (
 	// used when MOCK_MODEL_NAME is unset, so the mock runs under Hafen as is.
 	EnvServedModelName   = "SERVED_MODEL_NAME"
 	EnvOutputTokens      = "MOCK_OUTPUT_TOKENS"
+	EnvResponseText      = "MOCK_RESPONSE_TEXT"
 	EnvTokensPerSecond   = "MOCK_TOKENS_PER_SECOND"
 	EnvTTFT              = "MOCK_TTFT"
 	EnvErrorRate         = "MOCK_ERROR_RATE"
@@ -49,6 +50,10 @@ type Config struct {
 	ModelName string
 	// OutputTokens is the number of tokens generated per response.
 	OutputTokens int
+	// ResponseText, when set, is streamed word by word instead of filler
+	// tokens, repeating from the start when a response needs more tokens
+	// than it has words. Empty keeps the filler tokens.
+	ResponseText string
 	// TokensPerSecond paces token generation. Zero means no delay.
 	TokensPerSecond float64
 	// TTFT is an extra delay before the first token of every response.
@@ -89,6 +94,7 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		}
 	}
 	p.int(EnvOutputTokens, &cfg.OutputTokens)
+	cfg.ResponseText = getenv(EnvResponseText)
 	p.float(EnvTokensPerSecond, &cfg.TokensPerSecond)
 	p.duration(EnvTTFT, &cfg.TTFT)
 	p.float(EnvErrorRate, &cfg.ErrorRate)

@@ -139,6 +139,54 @@ func TestChatCompletions(t *testing.T) {
 	}
 }
 
+func TestChatCompletionsResponseText(t *testing.T) {
+	tests := []struct {
+		name      string
+		configure func(*Config)
+		wantText  string
+	}{
+		{
+			name:      "unset keeps filler tokens",
+			configure: nil,
+			wantText:  "token0 token1 token2",
+		},
+		{
+			name: "set streams the text word by word",
+			configure: func(c *Config) {
+				c.ResponseText = "hello readable world"
+			},
+			wantText: "hello readable world",
+		},
+		{
+			name: "shorter than the token count repeats",
+			configure: func(c *Config) {
+				c.ResponseText = "hi there"
+			},
+			wantText: "hi there hi",
+		},
+	}
+	body := `{"model":"mock-model","messages":[{"role":"user","content":"hello"}]}`
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestServer(t, tt.configure)
+			rr := do(t, s.Handler(), http.MethodPost, "/v1/chat/completions", body)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("got status %d, want 200: %s", rr.Code, rr.Body)
+			}
+			var got chatCompletion
+			if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if len(got.Choices) != 1 {
+				t.Fatalf("got %d choices, want 1", len(got.Choices))
+			}
+			if c := got.Choices[0].Message.Content; c != tt.wantText {
+				t.Errorf("content = %q, want %q", c, tt.wantText)
+			}
+		})
+	}
+}
+
 func TestCompletions(t *testing.T) {
 	tests := []struct {
 		name       string
