@@ -90,6 +90,11 @@ func TestProfileValidate(t *testing.T) {
 		{name: "burst ok with idle", profile: Burst{High: 1, HighFor: time.Second, LowFor: time.Second}},
 		{name: "burst zero high", profile: Burst{HighFor: time.Second, LowFor: time.Second}, wantErr: "burst concurrency 0"},
 		{name: "burst negative low", profile: Burst{High: 1, Low: -1, HighFor: time.Second, LowFor: time.Second}, wantErr: "concurrency -1"},
+		{
+			name:    "burst idle above high",
+			profile: Burst{High: 1, Low: 2, HighFor: time.Second, LowFor: time.Second},
+			wantErr: "burst idle concurrency 2: must not exceed burst concurrency 1",
+		},
 		{name: "burst zero length", profile: Burst{High: 1, LowFor: time.Second}, wantErr: "burst length 0s"},
 		{name: "burst zero idle", profile: Burst{High: 1, HighFor: time.Second}, wantErr: "burst idle 0s"},
 	}

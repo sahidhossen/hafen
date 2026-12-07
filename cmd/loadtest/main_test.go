@@ -61,6 +61,8 @@ func TestUsageErrors(t *testing.T) {
 			wantErr: "--burst-concurrency 0"},
 		{name: "burst negative idle level", args: []string{"--model=m", "--requests=1", "--profile=burst", "--burst-concurrency=2",
 			"--burst-length=1s", "--burst-idle=1s", "--concurrency=-1"}, wantErr: "--concurrency -1: must be at least 0"},
+		{name: "burst idle above burst level", args: []string{"--model=m", "--requests=1", "--profile=burst", "--burst-concurrency=2",
+			"--burst-length=1s", "--burst-idle=1s", "--concurrency=3"}, wantErr: "--concurrency 3: must not exceed --burst-concurrency 2"},
 		{name: "negative report interval", args: []string{"--model=m", "--requests=1", "--report-interval=-1s"},
 			wantErr: "--report-interval -1s"},
 		{name: "positional argument", args: []string{"--model=m", "--requests=1", "extra"}, wantErr: "unexpected arguments: extra"},
@@ -193,5 +195,23 @@ func TestReportIntervalGoesToStderr(t *testing.T) {
 	var r loadtest.Report
 	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
 		t.Fatalf("stdout is not a single JSON report: %v\n%s", err, stdout.String())
+	}
+}
+
+func TestReportIntervalIncludesFinalPartialInterval(t *testing.T) {
+	url := startMock(t, nil)
+	var stdout, stderr bytes.Buffer
+	args := []string{
+		"--url=" + url, "--model=" + server.DefaultModelName, "--output=json",
+		"--duration=50ms", "--report-interval=1s", "--concurrency=2",
+	}
+	if code := run(context.Background(), args, &stdout, &stderr); code != exitOK {
+		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
+	}
+	if got := strings.Count(stderr.String(), "concurrency="); got != 1 {
+		t.Errorf("stderr has %d interval lines, want exactly one final partial interval line: %q", got, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "concurrency=2 in_flight=0 completed=") || !strings.Contains(stderr.String(), "ttft_p95=") {
+		t.Errorf("stderr = %q, want the final partial interval summary", stderr.String())
 	}
 }

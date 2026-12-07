@@ -130,6 +130,9 @@ func (p Burst) Validate() error {
 	if p.Low < 0 {
 		errs = append(errs, fmt.Errorf("concurrency %d: must not be negative", p.Low))
 	}
+	if p.Low > p.High {
+		errs = append(errs, fmt.Errorf("burst idle concurrency %d: must not exceed burst concurrency %d", p.Low, p.High))
+	}
 	if p.HighFor <= 0 {
 		errs = append(errs, fmt.Errorf("burst length %v: must be positive", p.HighFor))
 	}

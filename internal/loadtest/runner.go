@@ -149,11 +149,12 @@ func Run(ctx context.Context, o Options) (Report, error) {
 
 	reportDone := make(chan struct{})
 	var reporter sync.WaitGroup
+	reported := 0
+	var lastReported time.Duration
 	if o.ReportInterval > 0 && o.OnInterval != nil {
 		ticks, stopTicks := clk.tick(o.ReportInterval)
 		reporter.Go(func() {
 			defer stopTicks()
-			reported := 0
 			for {
 				select {
 				case <-reportDone:
@@ -165,6 +166,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 					reported = len(samples)
 					iv := summarizeInterval(recent)
 					mu.Unlock()
+					lastReported = elapsed
 					iv.Elapsed = elapsed
 					iv.Concurrency = o.Profile.Target(elapsed)
 					iv.InFlight = int(inFlight.Load())
@@ -177,6 +179,17 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	drive(stop, o.Profile, clk, issue)
 	close(reportDone)
 	reporter.Wait()
+	if o.ReportInterval > 0 && o.OnInterval != nil {
+		elapsed := clk.now().Sub(start)
+		if elapsed > lastReported {
+			mu.Lock()
+			iv := summarizeInterval(samples[reported:])
+			mu.Unlock()
+			iv.Elapsed = elapsed
+			iv.Concurrency = o.Profile.Target(elapsed)
+			o.OnInterval(iv)
+		}
+	}
 
 	r := Summarize(samples, clk.now().Sub(start))
 	r.Profile = o.Profile.Name()

@@ -154,13 +154,14 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.model, "model", "", "model name to request (required)")
 	fs.StringVar(&o.profile, "profile", loadtest.ProfileConstant, "traffic profile: constant, ramp or burst")
 	fs.IntVar(&o.concurrency, "concurrency", 1,
-		"requests kept in flight; the final level for ramp, the level between bursts (0 for idle) for burst")
+		"requests kept in flight; final level for ramp, between-burst level (0 for idle) for burst; burst level must be at least this high")
 	fs.IntVar(&o.startConcurrency, "start-concurrency", 1, "ramp: requests in flight at the start of the ramp")
 	fs.DurationVar(&o.rampDuration, "ramp-duration", 0, "ramp: time to go from --start-concurrency to --concurrency")
 	fs.IntVar(&o.burstConcurrency, "burst-concurrency", 0, "burst: requests in flight during a burst")
 	fs.DurationVar(&o.burstLength, "burst-length", 0, "burst: how long each burst lasts")
 	fs.DurationVar(&o.burstIdle, "burst-idle", 0, "burst: how long to stay at --concurrency between bursts")
-	fs.DurationVar(&o.reportInterval, "report-interval", 0, "print progress to stderr at this interval, such as 5s, 0 to disable")
+	fs.DurationVar(&o.reportInterval, "report-interval", 0,
+		"print progress to stderr at this interval, such as 5s; includes a final partial interval, 0 to disable")
 	fs.IntVar(&o.requests, "requests", 0, "total requests to send, 0 for no limit")
 	fs.DurationVar(&o.duration, "duration", 0,
 		"how long to start new requests, such as 30s, 0 for no limit; requests in flight then finish, for up to --timeout")
@@ -238,6 +239,10 @@ func profileErrors(fs *flag.FlagSet, o options) []error {
 	case loadtest.ProfileBurst:
 		if o.burstConcurrency < 1 {
 			errs = append(errs, fmt.Errorf("--burst-concurrency %d: must be at least 1", o.burstConcurrency))
+		}
+		if o.concurrency > o.burstConcurrency {
+			errs = append(errs, fmt.Errorf("--concurrency %d: must not exceed --burst-concurrency %d "+
+				"for --profile=burst", o.concurrency, o.burstConcurrency))
 		}
 		if o.burstLength <= 0 {
 			errs = append(errs, fmt.Errorf("--burst-length %v: must be positive", o.burstLength))
