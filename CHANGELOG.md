@@ -4,7 +4,24 @@ All notable changes to Hafen are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
-## [0.1.0] - unreleased
+## [0.1.1] - 2026-12-10
+
+See the [v0.1.1 release notes](docs/release-notes/v0.1.1.md).
+
+### Added
+
+- Chart value `router.bodyReadTimeout` for the router's `--body-read-timeout` (#140).
+- Mock runtime: `MOCK_RESPONSE_TEXT` for readable responses (#142).
+
+### Fixed
+
+- Load tester: report the final partial interval and reject a burst idle level above the burst level (#143).
+
+### Changed
+
+- Dependency updates: Prometheus `client_golang` 1.25.0 and `common` 0.74.0, `golang.org/x/sync` 0.25.0.
+
+## [0.1.0] - 2026-12-02
 
 First release. See the [v0.1.0 release notes](docs/release-notes/v0.1.0.md).
 
@@ -19,5 +36,6 @@ First release. See the [v0.1.0 release notes](docs/release-notes/v0.1.0.md).
 - Mock runtime and load tester for tests and benchmarks; a simulated benchmark and a GPU benchmark kit.
 - Documentation site at https://sahidhossen.github.io/hafen/.
 
-[Unreleased]: https://github.com/sahidhossen/hafen/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/sahidhossen/hafen/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/sahidhossen/hafen/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sahidhossen/hafen/releases/tag/v0.1.0
