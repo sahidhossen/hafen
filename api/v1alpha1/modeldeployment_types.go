@@ -96,7 +96,9 @@ type EngineSpec struct {
 
 // ResourcesSpec sets the compute each model pod gets.
 type ResourcesSpec struct {
-	// gpu is the number of GPUs per pod. 0 runs the model on CPU.
+	// gpu is the number of GPUs per pod. 0 runs the model on CPU. With the
+	// vllm runtime and more than one GPU, the model is split across them with
+	// --tensor-parallel-size unless engine.args sets it.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	GPU int32 `json:"gpu,omitempty"`

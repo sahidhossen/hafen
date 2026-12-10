@@ -317,7 +317,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `gpu` _integer_ | gpu is the number of GPUs per pod. 0 runs the model on CPU. |  | Minimum: 0 <br />Optional: \{\} <br /> |
+| `gpu` _integer_ | gpu is the number of GPUs per pod. 0 runs the model on CPU. With the<br />vllm runtime and more than one GPU, the model is split across them with<br />--tensor-parallel-size unless engine.args sets it. |  | Minimum: 0 <br />Optional: \{\} <br /> |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#quantity-resource-api)_ | memory is the memory request and limit per pod. |  | Optional: \{\} <br /> |
 
 

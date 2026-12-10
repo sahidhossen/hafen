@@ -205,8 +205,10 @@ spec:
                 description: resources sets GPU count and memory per pod.
                 properties:
                   gpu:
-                    description: gpu is the number of GPUs per pod. 0 runs the model
-                      on CPU.
+                    description: |-
+                      gpu is the number of GPUs per pod. 0 runs the model on CPU. With the
+                      vllm runtime and more than one GPU, the model is split across them with
+                      --tensor-parallel-size unless engine.args sets it.
                     format: int32
                     minimum: 0
                     type: integer

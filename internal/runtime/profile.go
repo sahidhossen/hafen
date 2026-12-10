@@ -223,6 +223,12 @@ func vllm(in Input, engine *servingv1alpha1.EngineSpec, port int32) (Profile, er
 		}
 		p.Args = append(p.Args, args...)
 	}
+	// vLLM uses one GPU unless told otherwise, so the other GPUs of a
+	// multi-GPU pod would sit idle and a model too big for one GPU would not
+	// load. A tensor parallel size the user sets wins.
+	if !cpu && in.Resources.GPU > 1 && !hasFlag(engine.Args, "--tensor-parallel-size") && !hasFlag(engine.Args, "-tp") {
+		p.Args = append(p.Args, "--tensor-parallel-size", strconv.Itoa(int(in.Resources.GPU)))
+	}
 	p.Args = append(p.Args, engine.Args...)
 	if engine.Image != "" {
 		p.Image = engine.Image
