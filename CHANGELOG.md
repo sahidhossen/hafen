@@ -4,6 +4,18 @@ All notable changes to Hafen are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-11
+
+See the [v0.1.2 release notes](docs/release-notes/v0.1.2.md).
+
+### Added
+
+- vLLM pods with more than one GPU get `--tensor-parallel-size` set to the GPU count unless `engine.args` sets it (#153).
+
+### Fixed
+
+- Scale from zero starts the replicas the held requests need in one step, and held requests keep loading pods (#129).
+
 ## [0.1.1] - 2026-12-10
 
 See the [v0.1.1 release notes](docs/release-notes/v0.1.1.md).
@@ -36,6 +48,7 @@ First release. See the [v0.1.0 release notes](docs/release-notes/v0.1.0.md).
 - Mock runtime and load tester for tests and benchmarks; a simulated benchmark and a GPU benchmark kit.
 - Documentation site at https://sahidhossen.github.io/hafen/.
 
-[Unreleased]: https://github.com/sahidhossen/hafen/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/sahidhossen/hafen/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/sahidhossen/hafen/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/sahidhossen/hafen/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sahidhossen/hafen/releases/tag/v0.1.0

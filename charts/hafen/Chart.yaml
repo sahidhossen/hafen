@@ -2,8 +2,8 @@ apiVersion: v2
 name: hafen
 description: Kubernetes operator for serving LLMs, with autoscaling on LLM metrics, scale to zero and canary rollouts.
 type: application
-version: 0.1.1
-appVersion: "0.1.1"
+version: 0.1.2
+appVersion: "0.1.2"
 kubeVersion: ">=1.30.0-0"
 home: https://sahidhossen.github.io/hafen/
 sources:
@@ -28,9 +28,9 @@ annotations:
       url: https://github.com/sahidhossen/hafen
   artifacthub.io/images: |
     - name: hafen-operator
-      image: ghcr.io/sahidhossen/hafen-operator:0.1.1
+      image: ghcr.io/sahidhossen/hafen-operator:0.1.2
     - name: hafen-router
-      image: ghcr.io/sahidhossen/hafen-router:0.1.1
+      image: ghcr.io/sahidhossen/hafen-router:0.1.2
   artifacthub.io/crds: |
     - kind: ModelDeployment
       version: v1alpha1
