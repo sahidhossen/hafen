@@ -387,7 +387,8 @@ var _ = Describe("Stable autoscaling", func() {
 		pending.n = 2
 		Expect(reconcileOnce().RequeueAfter).To(BeNumerically(">", zeroTick))
 		Expect(replicas()).To(Equal(int32(1)))
-		Expect(scaleEvents()).To(ConsistOf("Normal ScaledFromZero router pending 2 with no pods, replicas 0 -> 1"))
+		Expect(scaleEvents()).To(ConsistOf(
+			"Normal ScaledFromZero no pods, queue depth 0 + 2 held in the router over target 5 needs 1, replicas 0 -> 1"))
 		current = getMD()
 		Expect(current.Status.Phase).NotTo(Equal(servingv1alpha1.PhaseReady), "no pod serves the model yet")
 		Expect(*current.Status.Scaling.DesiredReplicas).To(Equal(int32(1)))
@@ -630,7 +631,37 @@ var _ = Describe("Stable autoscaling", func() {
 		pending.n, pending.err = 1, errors.New("scrape 1 of 2 router pods failed")
 		reconcileOnce()
 		Expect(replicas()).To(Equal(int32(1)))
-		Expect(scaleEvents()).To(ConsistOf("Normal ScaledFromZero router pending 1 with no pods, replicas 0 -> 1"))
+		Expect(scaleEvents()).To(ConsistOf(
+			"Normal ScaledFromZero no pods, queue depth 0 + 1 held in the router over target 5 needs 1, replicas 0 -> 1"))
+	})
+
+	It("scales a burst of held requests from zero to the pods it needs in one step", func() {
+		create(servingv1alpha1.ScalingSpec{
+			MinReplicas: new(int32(0)), MaxReplicas: new(int32(3)),
+			ScaleToZeroAfter: &metav1.Duration{Duration: time.Minute},
+		})
+		reconcileOnce()
+		addPod("a", vllmLoad{})
+		setDeploymentStatus(1)
+		reconcileOnce()
+		advance(2 * time.Minute)
+		reconcileOnce()
+		Expect(replicas()).To(BeZero())
+		deletePod("a")
+		setDeploymentStatus(0)
+		drainEvents(recorder)
+
+		pending.n = 12
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(3)))
+		Expect(scaleEvents()).To(ConsistOf(
+			"Normal ScaledFromZero no pods, queue depth 0 + 12 held in the router over target 5 needs 3, replicas 0 -> 3"))
+
+		setDeploymentStatus(0)
+		advance(30 * time.Second)
+		reconcileOnce()
+		Expect(replicas()).To(Equal(int32(3)), "loading pods are kept while the router still holds the burst")
+		Expect(scaleEvents()).To(BeEmpty())
 	})
 
 	It("decides without a pod that fails to scrape and never scales down on partial data", func() {

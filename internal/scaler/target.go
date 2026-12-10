@@ -67,7 +67,7 @@ type Signals struct {
 
 // Target is the replica count the demand calls for, with the numbers behind it.
 type Target struct {
-	// Base is ceil(Waiting / TargetQueueDepth).
+	// Base is ceil((Waiting + RouterPending) / TargetQueueDepth).
 	Base int64
 	// KVCachePressure is true when a pod is above MaxKVCacheUsagePercent,
 	// which asks for one replica more than are running.
@@ -79,6 +79,7 @@ type Target struct {
 	Clamped bool
 
 	waiting  int64
+	held     int64
 	perPod   int64
 	kvWant   int64
 	loading  int32
@@ -97,6 +98,11 @@ type Target struct {
 // cache rule holds at the current count instead: the full caches belong to
 // the ready pods, and the loading pod is the replica already added for them.
 //
+// Requests the router holds count towards the base like waiting ones. They
+// exist only while no pod can serve the model, so at zero the first decision
+// already starts the pods the held burst needs instead of one pod, and a
+// loading pod's empty queue does not hide them.
+//
 // Only waiting requests count towards the base, not running ones: running
 // requests are already being served, and a pod that keeps up with its load
 // has nothing waiting. A busy deployment with an empty queue therefore
@@ -104,10 +110,12 @@ type Target struct {
 func ComputeTarget(p Policy, s Signals) Target {
 	minR, maxR := p.MinReplicas, max(p.MaxReplicas, p.MinReplicas)
 	perPod := max(int64(p.TargetQueueDepth), 1)
+	queued := max(s.Waiting, 0) + max(s.RouterPending, 0)
 	t := Target{
-		Base:            (max(s.Waiting, 0) + perPod - 1) / perPod,
+		Base:            (queued + perPod - 1) / perPod,
 		KVCachePressure: s.MaxKVCachePercent > float64(p.MaxKVCacheUsagePercent),
 		waiting:         s.Waiting,
+		held:            max(s.RouterPending, 0),
 		perPod:          perPod,
 		kv:              s.MaxKVCachePercent,
 		maxKV:           p.MaxKVCacheUsagePercent,
@@ -132,8 +140,13 @@ func ComputeTarget(p Policy, s Signals) Target {
 
 // String explains the target, for example
 // "queue depth 14 over target 5 needs 3, kv cache 91% > 80% needs 4, clamped to [1, 3]".
+// Held router requests show as "queue depth 0 + 24 held in the router".
 func (t Target) String() string {
-	msg := fmt.Sprintf("queue depth %d over target %d needs %d", t.waiting, t.perPod, t.Base)
+	queue := fmt.Sprintf("queue depth %d", t.waiting)
+	if t.held > 0 {
+		queue += fmt.Sprintf(" + %d held in the router", t.held)
+	}
+	msg := fmt.Sprintf("%s over target %d needs %d", queue, t.perPod, t.Base)
 	if t.KVCachePressure {
 		msg += fmt.Sprintf(", kv cache %.0f%% > %d%% needs %d", t.kv, t.maxKV, t.kvWant)
 		if t.loading > 0 {

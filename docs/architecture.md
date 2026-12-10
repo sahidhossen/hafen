@@ -70,11 +70,11 @@ Hafen scales on how many requests are waiting, because that is what users feel. 
 
 Each interval the operator computes the desired replica count:
 
-1. Divide the total waiting requests across pods by `scaling.targetQueueDepth`, rounding up.
+1. Divide the waiting requests, summed across pods plus the requests the router holds, by `scaling.targetQueueDepth`, rounding up.
 2. If any pod's KV cache usage is above `scaling.maxKvCacheUsage`, add one replica.
 3. Clamp the result between `minReplicas` and `maxReplicas`.
 
-When a model has no pods, requests held by the router count as demand, so a single pending request scales it to one replica.
+The router holds requests only while no pod can serve the model, so this matters during a cold start: a single held request scales a model from zero to one replica, and a burst of held requests starts the pods it needs at once instead of one pod at a time.
 
 Scaling up happens immediately. Scaling down waits until demand has stayed lower for five minutes, then removes one pod at a time, so the cost of loading a model is not paid twice. With no traffic for `scaleToZeroAfter`, the model scales to zero. Traffic is any running or waiting request, a rising request counter on a vLLM pod, or a rising per-model request counter or a request in flight on a router pod, so a custom runtime that answers fast and never queues stays up while it serves.
 

@@ -1,34 +1,34 @@
 [
   {
     "setup": "hafen",
-    "requests": 183,
-    "ok": 183,
+    "requests": 318,
+    "ok": 318,
     "failed": 0,
     "error_rate": 0,
-    "ttft_p50_seconds": 6.31765316,
-    "ttft_p95_seconds": 56.966989867,
-    "latency_p95_seconds": 62.304872266,
-    "output_tokens_per_second": 63.77973747353335,
+    "ttft_p50_seconds": 6.143037057,
+    "ttft_p95_seconds": 49.572377449,
+    "latency_p95_seconds": 54.871564819,
+    "output_tokens_per_second": 111.04091913307037,
     "first_scale_up_seconds": 36,
     "cold_start_seconds": 36,
     "max_ready_replicas": 4,
-    "gpu_hours": 0.3031,
-    "gpu_cost": 0.2273
+    "gpu_hours": 0.3553,
+    "gpu_cost": 0.2665
   },
   {
     "setup": "baseline",
-    "requests": 160,
-    "ok": 160,
+    "requests": 168,
+    "ok": 168,
     "failed": 0,
     "error_rate": 0,
-    "ttft_p50_seconds": 29.654457005,
-    "ttft_p95_seconds": 39.07694249,
-    "latency_p95_seconds": 45.679321525,
-    "output_tokens_per_second": 51.857669134175005,
+    "ttft_p50_seconds": 29.572880475,
+    "ttft_p95_seconds": 29.6842311,
+    "latency_p95_seconds": 35.033740482,
+    "output_tokens_per_second": 54.7970331629889,
     "first_scale_up_seconds": null,
     "cold_start_seconds": null,
     "max_ready_replicas": 1,
-    "gpu_hours": 0.1606,
-    "gpu_cost": 0.1204
+    "gpu_hours": 0.1603,
+    "gpu_cost": 0.1202
   }
 ]

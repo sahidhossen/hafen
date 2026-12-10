@@ -52,6 +52,14 @@ func TestComputeTarget(t *testing.T) {
 			wantString:  "queue depth 10 over target 5 needs 2",
 		},
 		{
+			name:        "held router requests count like waiting ones",
+			policy:      policy,
+			signals:     Signals{Waiting: 3, RouterPending: 8},
+			wantBase:    3,
+			wantReplica: 3,
+			wantString:  "queue depth 3 + 8 held in the router over target 5 needs 3",
+		},
+		{
 			name:        "rounds up",
 			policy:      policy,
 			signals:     Signals{Waiting: 14},

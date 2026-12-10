@@ -132,7 +132,7 @@ The router holds the request while the operator starts a pod, then forwards it. 
 kubectl get events --field-selector reason=ScaledFromZero
 ```
 
-The message reads `router pending 1 with no pods, replicas 0 -> 1`.
+The message reads `no pods, queue depth 0 + 1 held in the router over target 5 needs 1, replicas 0 -> 1`. A burst of held requests starts as many pods as it needs at once: 12 held requests with the default target of 5 start 3 pods, up to `maxReplicas`.
 
 ## Clean up
 

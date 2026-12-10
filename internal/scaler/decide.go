@@ -86,7 +86,7 @@ func Decide(p Policy, s Signals, st State, now time.Time) Decision {
 		switch {
 		case s.RouterPending > 0:
 			want := min(max(1, p.MinReplicas, t.Replicas), maxR)
-			return d(want, ReasonScaleFromZero, "router pending %d with no pods, replicas 0 -> %d", s.RouterPending, want)
+			return d(want, ReasonScaleFromZero, "no pods, %s, replicas 0 -> %d", t, want)
 		case p.MinReplicas > 0:
 			return d(t.Replicas, ReasonClamp, "replicas 0 below minReplicas %d, replicas 0 -> %d", p.MinReplicas, t.Replicas)
 		}
