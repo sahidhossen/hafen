@@ -384,6 +384,63 @@ func TestVLLMCPUArgs(t *testing.T) {
 	}
 }
 
+func TestVLLMTensorParallel(t *testing.T) {
+	base := []string{"/models/hf/Qwen/Qwen3-0.6B/main", "--served-model-name", "bot", "--port", "8000"}
+	tests := []struct {
+		name      string
+		gpu       int32
+		userArgs  []string
+		wantExtra []string
+	}{
+		{name: "one GPU adds no flag", gpu: 1},
+		{name: "four GPUs split the model over four", gpu: 4, wantExtra: []string{"--tensor-parallel-size", "4"}},
+		{
+			name: "user flag wins", gpu: 4, userArgs: []string{"--tensor-parallel-size", "2"},
+			wantExtra: []string{"--tensor-parallel-size", "2"},
+		},
+		{
+			name: "user flag with equals wins", gpu: 4, userArgs: []string{"--tensor_parallel_size=2"},
+			wantExtra: []string{"--tensor_parallel_size=2"},
+		},
+		{name: "user short flag wins", gpu: 2, userArgs: []string{"-tp", "1"}, wantExtra: []string{"-tp", "1"}},
+		{name: "user short flag with equals wins", gpu: 2, userArgs: []string{"-tp=2"}, wantExtra: []string{"-tp=2"}},
+		{
+			name: "flag comes before other user args", gpu: 2, userArgs: []string{"--enforce-eager"},
+			wantExtra: []string{"--tensor-parallel-size", "2", "--enforce-eager"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := New(Input{
+				ServedModelName: "bot",
+				Runtime:         servingv1alpha1.RuntimeVLLM,
+				Model:           qwen,
+				Engine:          &servingv1alpha1.EngineSpec{Args: tt.userArgs},
+				Resources:       &servingv1alpha1.ResourcesSpec{GPU: tt.gpu},
+			})
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			want := append(slices.Clone(base), tt.wantExtra...)
+			if !slices.Equal(p.Args, want) {
+				t.Errorf("Args = %q, want %q", p.Args, want)
+			}
+		})
+	}
+}
+
+func TestVLLMOnCPUHasNoTensorParallel(t *testing.T) {
+	for _, res := range []*servingv1alpha1.ResourcesSpec{nil, {GPU: 0}} {
+		p, err := New(Input{ServedModelName: "bot", Runtime: servingv1alpha1.RuntimeVLLM, Model: qwen, Resources: res})
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		if hasFlag(p.Args, "--tensor-parallel-size") {
+			t.Errorf("resources %+v: Args = %q, want no --tensor-parallel-size", res, p.Args)
+		}
+	}
+}
+
 func TestCPUKVCacheBytes(t *testing.T) {
 	const gi, mi = int64(1 << 30), int64(1 << 20)
 	tests := []struct {
