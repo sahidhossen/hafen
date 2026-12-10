@@ -33,29 +33,29 @@ The load is the repo's load tester (`cmd/loadtest`), run as a pod in the cluster
 
 ## Results
 
-One run on 2 December 2026, on an Apple Silicon laptop (OrbStack, kind with `kindest/node:v1.37.0`), commit `b813ef1`. Raw summary: [`summary.csv`](benchmark/summary.csv), [`summary.json`](benchmark/summary.json), run settings: [`meta.json`](benchmark/meta.json).
+One run on 10 December 2026, on an Apple Silicon laptop (OrbStack, kind with `kindest/node:v1.37.0`), commit `ef87211`. Raw summary: [`summary.csv`](benchmark/summary.csv), [`summary.json`](benchmark/summary.json), run settings: [`meta.json`](benchmark/meta.json).
 
 | Metric | Hafen | Baseline (CPU HPA) |
 | --- | --- | --- |
-| Requests completed (failed) | 183 (0) | 160 (0) |
-| TTFT p50 | 6.3 s | 29.7 s |
-| TTFT p95 | 57.0 s | 39.1 s |
-| Latency p95 | 62.3 s | 45.7 s |
-| Output tokens/s (over the 6 minutes) | 63.8 | 51.9 |
+| Requests completed (failed) | 318 (0) | 168 (0) |
+| TTFT p50 | 6.1 s | 29.6 s |
+| TTFT p95 | 49.6 s | 29.7 s |
+| Latency p95 | 54.9 s | 35.0 s |
+| Output tokens/s (over the 6 minutes) | 111.0 | 54.8 |
 | First scale-up | 36 s | never |
 | Cold start (zero to first ready pod) | 36 s, both bursts | none, always 1 pod |
 | Max ready replicas | 4 | 1 |
-| Pod-hours ("GPU-hours") | 0.303 | 0.161 |
-| Cost at €0.75 per pod-hour | €0.23 | €0.12 |
+| Pod-hours ("GPU-hours") | 0.355 | 0.160 |
+| Cost at €0.75 per pod-hour | €0.27 | €0.12 |
 
 ## Reading the results
 
-- **The CPU HPA never scaled.** Under a full queue the baseline pod used about 15m CPU, 30% of its 50m request, so the HPA stayed at one replica for the whole run while 20 of 24 requests waited. Most requests waited about 30 seconds for their first token. A larger CPU request would only make the HPA see even less.
-- **Hafen served more, and most requests faster.** It scaled to 4 pods in each burst, completed 23 more requests and cut the time most requests waited to about a fifth: median TTFT 6.3 s against 29.7 s.
-- **Hafen's tail is worse, because of cold starts.** Every burst found Hafen at zero, and the first requests of each burst waited for a pod to start: 36 seconds to the first ready pod, then about 30 more until all 4 were ready. That makes its p95 TTFT 57 s against the baseline's 39 s. The baseline never pays a cold start because it always keeps one pod running, even when idle. If a 30 to 60 second wait after idle is not acceptable, set `minReplicas: 1`.
-- **Scale from zero starts one pod, not four.** With 24 requests held, Hafen first scaled 0 to 1 and only scaled 1 to 4 once that pod was ready and reported its queue. Starting more pods from the held-request count would shorten the second step of each cold start.
-- **Hafen used more pod-hours in this run, not fewer.** With two bursts in under 10 minutes, the 4 pods Hafen ran during bursts outweigh the minutes it spent at zero; the baseline held one pod the whole time but left its users waiting. Scale to zero saves pod-hours when idle periods are long compared with bursts (nights, weekends, rarely used models), which this short run does not show.
-- **Both scaled down as configured.** Hafen went from 4 to 3 one minute after each burst and to zero one minute after the last request.
+- **The CPU HPA never scaled.** Generating tokens costs the mock almost no CPU, so the baseline pod stayed far below its 60% CPU target and the HPA kept one replica for the whole run while 20 of 24 requests waited. Most requests waited about 30 seconds for their first token.
+- **Hafen served almost twice as much, and most requests faster.** It scaled to 4 pods in each burst, completed 318 requests against 168, produced about twice the tokens per second, and cut the time most requests waited to about a fifth: median TTFT 6.1 s against 29.6 s.
+- **Scale from zero starts every pod the burst needs at once.** With 24 requests held and a target of 4 waiting per pod, Hafen asked for 6 pods, capped at `maxReplicas` 4, and went from 0 to 4 in one step. All 4 pods were ready 36 seconds after the burst started. Before [#129](https://github.com/sahidhossen/hafen/issues/129), Hafen scaled 0 to 1 first and reached 4 ready pods about 30 seconds later; in that run (v0.1.1) it completed 183 requests with a p95 TTFT of 57.0 s.
+- **Hafen's tail is still worse, because of cold starts.** Every burst found Hafen at zero, and the first requests of each burst waited the 36 seconds the pods took to start. That makes its p95 TTFT 49.6 s against the baseline's 29.7 s. The baseline never pays a cold start because it always keeps one pod running, even when idle. If a wait of about 30 seconds after idle is not acceptable, set `minReplicas: 1`.
+- **Hafen used more pod-hours in this run, not fewer.** With two bursts in under 10 minutes, the 4 pods Hafen started for each burst outweigh the minutes it spent at zero; the baseline held one pod the whole time but left its users waiting. Scale to zero saves pod-hours when idle periods are long compared with bursts (nights, weekends, rarely used models), which this short run does not show.
+- **Both scaled down as configured.** Hafen went from 4 to 3 about a minute after each burst ended and to zero once its last request finished and `scaleToZeroAfter` passed.
 
 ## Reproduce
 
