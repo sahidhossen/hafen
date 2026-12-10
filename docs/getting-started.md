@@ -174,7 +174,7 @@ Add `spec.rollout.canary` to send a share of traffic to a new model version. Haf
 Install the published chart instead of the local one. It pulls the operator and router images from GHCR. Image and chart locations are in [releasing](releasing.md):
 
 ```bash
-helm install hafen oci://ghcr.io/sahidhossen/charts/hafen --version 0.1.0 \
+helm install hafen oci://ghcr.io/sahidhossen/charts/hafen --version 0.1.1 \
   --namespace hafen-system --create-namespace
 ```
 
