@@ -86,6 +86,7 @@ nav:
       - Canary rollouts: canary-rollouts.md
   - Guides:
       - Runtime contract: runtime-contract.md
+      - Troubleshooting: troubleshooting.md
       - Monitoring and metrics: metrics.md
       - Coding agent demo: demo-coding-agent.md
       - TEI embeddings example: guides/tei-embeddings.md
