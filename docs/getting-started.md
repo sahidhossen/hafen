@@ -168,6 +168,7 @@ Add `spec.rollout.canary` to send a share of traffic to a new model version. Haf
 - `kubectl describe modeldeployment mock` shows conditions and recent events.
 - `ImagePullBackOff` on a Hafen pod means an image was not loaded. Run `make kind-load` again.
 - A pod stuck `Pending` on a laptop usually means Docker has too little memory.
+- For download failures, router responses, or missing metrics, see [Troubleshooting](troubleshooting.md).
 
 ## Installing a release
 
