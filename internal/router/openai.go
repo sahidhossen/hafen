@@ -22,6 +22,7 @@ const (
 	codeNoReadyEndpoint = "model_unavailable"
 	codeUpstream        = "upstream_error"
 	codeTooManyPending  = "model_overloaded"
+	codeHeldBytesFull   = "router_overloaded"
 
 	// paramModel is the request field that errors about the model refer to.
 	paramModel = "model"

@@ -190,7 +190,7 @@ curl -s localhost:9090/metrics | grep -E 'hafen_router_(pending_requests|in_flig
 | Wait `scaleToZeroAfter` with no traffic | Events show `ScaledToZero`, and `kubectl get md` shows 0 ready. |
 | Send a request again | The router holds it and the cycle repeats. Weights are already in the cache volume, so the second start is faster. |
 
-If a request is held longer than `coldStartTimeout`, the router answers 503 with `Retry-After`. If more than 1000 requests wait for one model, the router rejects the rest at once with 503.
+If a request is held longer than `coldStartTimeout`, the router answers 503 with `Retry-After`. If more than 1000 requests wait for one model, the router rejects the rest at once with 503. It does the same when the held requests of all models together pass 64 MiB.
 
 On CPU, one replica can take minutes to answer a long prompt, so the queue builds quickly. That is a good way to see `ScaledUp`, but a second replica needs a second 16Gi of free memory, or its pod stays Pending.
 

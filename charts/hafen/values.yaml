@@ -91,6 +91,12 @@ router:
   # Further requests get 503 (--max-pending-per-model).
   maxPendingPerModel: 1000
 
+  # -- The most request body bytes one router pod holds for all models together
+  # while they scale up from zero. Requests that do not fit get 503
+  # (--max-held-bytes). Keep it at least maxBodyBytes, and raise
+  # resources.limits.memory with it.
+  maxHeldBytes: 67108864
+
   # -- Port the router pods serve /metrics on. The operator scrapes it for
   # the requests held at zero replicas.
   metricsPort: 9090

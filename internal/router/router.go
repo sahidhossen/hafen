@@ -38,6 +38,10 @@ const (
 	// DefaultMaxPendingPerModel bounds the requests held for one model, so a
 	// burst against a cold model cannot exhaust the router's memory.
 	DefaultMaxPendingPerModel = 1000
+	// DefaultMaxHeldBytes bounds the bodies held for all models together, so
+	// they cannot pile up past the chart's 256Mi limit during a cold start.
+	// It does not cover bodies still being read or already forwarded.
+	DefaultMaxHeldBytes = 64 << 20
 )
 
 // Route is the model version a request is sent to.
@@ -97,6 +101,9 @@ type Config struct {
 	// MaxPendingPerModel bounds the requests held for one model while it
 	// has no ready endpoint. Requests beyond it get 503 at once.
 	MaxPendingPerModel int
+	// MaxHeldBytes bounds the body bytes of the requests held for all
+	// models together. Requests that do not fit get 503 at once.
+	MaxHeldBytes int64
 	// Ready reports whether the router may receive traffic, typically once
 	// its caches have synced. Nil means always ready.
 	Ready     func() bool
@@ -143,11 +150,14 @@ func New(cfg Config) (*Router, error) {
 	if cfg.MaxPendingPerModel <= 0 {
 		cfg.MaxPendingPerModel = DefaultMaxPendingPerModel
 	}
+	if cfg.MaxHeldBytes <= 0 {
+		cfg.MaxHeldBytes = DefaultMaxHeldBytes
+	}
 	if cfg.Ready == nil {
 		cfg.Ready = func() bool { return true }
 	}
 
-	rt := &Router{cfg: cfg, holds: newHolds(cfg.MaxPendingPerModel), draining: make(chan struct{})}
+	rt := &Router{cfg: cfg, holds: newHolds(cfg.MaxPendingPerModel, cfg.MaxHeldBytes), draining: make(chan struct{})}
 	rt.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(pr.In.Context().Value(targetKey{}).(*url.URL))
@@ -294,7 +304,7 @@ func (rt *Router) serveInference(w http.ResponseWriter, r *http.Request) {
 
 	route, addrs, err := rt.route(ctx, model)
 	if err == nil && len(addrs) == 0 {
-		route, addrs, err = rt.hold(ctx, requested, model, route)
+		route, addrs, err = rt.hold(ctx, requested, model, route, int64(len(body)))
 	}
 	if err != nil {
 		rt.holdError(w, r, route, requested, err)
@@ -327,6 +337,7 @@ func (rt *Router) serveInference(w http.ResponseWriter, r *http.Request) {
 var (
 	errHoldTimeout    = errors.New("no ready endpoint before the cold start timeout")
 	errTooManyPending = errors.New("too many requests held for the model")
+	errHeldBytesFull  = errors.New("the held requests of all models reached the size limit")
 	errDraining       = errors.New("the router is shutting down")
 )
 
@@ -341,16 +352,17 @@ func coldStartTimeout(m Model) time.Duration {
 // passes, the client goes away or the router drains, which covers a model
 // scaling up from zero. Every wake resolves the model again, since it may have
 // been deleted or its traffic split may have changed. It returns the route the
-// request ends up on.
-func (rt *Router) hold(ctx context.Context, requested string, m Model, route Route) (Route, []string, error) {
+// request ends up on. size is the length of the request body, which stays in
+// memory for the wait.
+func (rt *Router) hold(ctx context.Context, requested string, m Model, route Route, size int64) (Route, []string, error) {
 	key := m.NamespacedName
 	if rt.isDraining() {
 		return route, nil, errDraining
 	}
-	if !rt.holds.enter(key) {
-		return route, nil, errTooManyPending
+	if err := rt.holds.enter(key, size); err != nil {
+		return route, nil, err
 	}
-	defer rt.holds.leave(key)
+	defer rt.holds.leave(key, size)
 	rt.cfg.Observer.HoldStarted(key)
 	defer rt.cfg.Observer.HoldEnded(key)
 
@@ -424,6 +436,13 @@ func (rt *Router) holdError(w http.ResponseWriter, r *http.Request, route Route,
 		rt.cfg.Log.Info("Too many held requests", "model", route.Model, "max", rt.cfg.MaxPendingPerModel)
 		rt.reject(w, route, http.StatusServiceUnavailable,
 			fmt.Sprintf("model %s is starting and has too many waiting requests", requested), codeTooManyPending)
+	case errors.Is(err, errHeldBytesFull):
+		rt.cfg.Log.Info("Held requests reached the size limit", "model", route.Model, "maxBytes", rt.cfg.MaxHeldBytes)
+		rt.cfg.Observer.Rejected(route, http.StatusServiceUnavailable)
+		rt.setRetryAfter(w)
+		rt.writeError(w, http.StatusServiceUnavailable,
+			fmt.Sprintf("model %s is starting and the router has no room to hold this request, retry", requested),
+			"", codeHeldBytesFull)
 	case r.Context().Err() != nil:
 		rt.cfg.Log.V(1).Info("Client cancelled held request", "model", route.Model, "version", route.Version)
 		// The client is gone, so the status only reaches the observer.

@@ -31,6 +31,7 @@ kubectl apply --server-side -f charts/hafen/crds/
 | `router.maxBodyBytes` | `10485760` | `--max-body-bytes` |
 | `router.bodyReadTimeout` | `30s` | `--body-read-timeout`: how long a request body may take before the proxy answers 408. |
 | `router.maxPendingPerModel` | `1000` | `--max-pending-per-model`: requests held per model while it scales up from zero. |
+| `router.maxHeldBytes` | `67108864` | `--max-held-bytes`: request body bytes one router pod holds for all models together. Requests that do not fit get 503. Keep it at least `router.maxBodyBytes`, and raise `router.resources.limits.memory` with it. |
 | `router.metricsPort` | `9090` | Router `/metrics` port, also passed to the operator. |
 | `router.extraArgs` | `[]` | More router flags. |
 | `router.service.type` / `.port` | `ClusterIP` / `80` | The endpoint is `http://<release>-router.<namespace>.svc/v1`. |
