@@ -4,9 +4,18 @@ All notable changes to Hafen are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-25
+
+See the [v0.1.3 release notes](docs/release-notes/v0.1.3.md).
+
 ### Added
 
 - `--max-held-bytes` on the router, and the chart value `router.maxHeldBytes`, cap the request bodies one router pod holds for all models together, 64 MiB by default. Requests that do not fit get 503 with code `router_overloaded` (#166).
+- Troubleshooting guide for models that do not start, scale or answer (#162).
+
+### Changed
+
+- Dependency updates: `go.uber.org/zap` 1.28.0 and a newer Go build image for the operator.
 
 ## [0.1.2] - 2026-12-11
 
@@ -52,7 +61,8 @@ First release. See the [v0.1.0 release notes](docs/release-notes/v0.1.0.md).
 - Mock runtime and load tester for tests and benchmarks; a simulated benchmark and a GPU benchmark kit.
 - Documentation site at https://sahidhossen.github.io/hafen/.
 
-[Unreleased]: https://github.com/sahidhossen/hafen/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/sahidhossen/hafen/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/sahidhossen/hafen/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/sahidhossen/hafen/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/sahidhossen/hafen/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sahidhossen/hafen/releases/tag/v0.1.0
