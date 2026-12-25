@@ -18,8 +18,16 @@ updates:
     commit-message:
       prefix: ci
   - package-ecosystem: docker
-    directory: /
+    directories:
+      - /
+      - /cmd/loadtest
+      - /cmd/router
+      - /runtimes/mock
     schedule:
       interval: weekly
     commit-message:
       prefix: build
+    groups:
+      images:
+        patterns:
+          - "*"
