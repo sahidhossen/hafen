@@ -4,6 +4,10 @@ All notable changes to Hafen are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- `--max-held-bytes` on the router, and the chart value `router.maxHeldBytes`, cap the request bodies one router pod holds for all models together, 64 MiB by default. Requests that do not fit get 503 with code `router_overloaded` (#166).
+
 ## [0.1.2] - 2026-12-11
 
 See the [v0.1.2 release notes](docs/release-notes/v0.1.2.md).

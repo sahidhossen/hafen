@@ -53,6 +53,7 @@ spec:
             - --max-body-bytes={{ int64 .Values.router.maxBodyBytes }}
             - --body-read-timeout={{ .Values.router.bodyReadTimeout }}
             - --max-pending-per-model={{ int .Values.router.maxPendingPerModel }}
+            - --max-held-bytes={{ int64 .Values.router.maxHeldBytes }}
             {{- with .Values.router.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

@@ -76,6 +76,8 @@ Each interval the operator computes the desired replica count:
 
 The router holds requests only while no pod can serve the model, so this matters during a cold start: a single held request scales a model from zero to one replica, and a burst of held requests starts the pods it needs at once instead of one pod at a time.
 
+Held requests keep their bodies in the router's memory, so each router pod caps them: 1000 requests per model and 64 MiB of bodies for all models together. Requests over a cap get 503 with `Retry-After`. They do not count as demand, so a model whose requests are all refused starts only when a retry fits.
+
 Scaling up happens immediately. Scaling down waits until demand has stayed lower for five minutes, then removes one pod at a time, so the cost of loading a model is not paid twice. With no traffic for `scaleToZeroAfter`, the model scales to zero. Traffic is any running or waiting request, a rising request counter on a vLLM pod, or a rising per-model request counter or a request in flight on a router pod, so a custom runtime that answers fast and never queues stays up while it serves.
 
 ```mermaid

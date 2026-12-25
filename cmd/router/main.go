@@ -57,7 +57,7 @@ const (
 
 func main() {
 	var listenAddr, metricsAddr string
-	var maxBodyBytes int64
+	var maxBodyBytes, maxHeldBytes int64
 	var bodyReadTimeout time.Duration
 	var maxPending int
 	flag.StringVar(&listenAddr, "listen-address", ":8080", "The address the OpenAI-compatible proxy listens on.")
@@ -69,6 +69,9 @@ func main() {
 		"How long a client may take to send its request body. Slower requests get 408.")
 	flag.IntVar(&maxPending, "max-pending-per-model", router.DefaultMaxPendingPerModel,
 		"The most requests held for one model while it scales up from zero. Further requests get 503.")
+	flag.Int64Var(&maxHeldBytes, "max-held-bytes", router.DefaultMaxHeldBytes,
+		"The most request body bytes held for all models together while they scale up from zero. "+
+			"Requests that do not fit get 503.")
 	opts := logging.Options()
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -76,13 +79,15 @@ func main() {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	log := ctrl.Log.WithName("router")
 
-	if err := run(listenAddr, metricsAddr, maxBodyBytes, bodyReadTimeout, maxPending); err != nil {
+	if err := run(listenAddr, metricsAddr, maxBodyBytes, bodyReadTimeout, maxPending, maxHeldBytes); err != nil {
 		log.Error(err, "Router failed")
 		os.Exit(1)
 	}
 }
 
-func run(listenAddr, metricsAddr string, maxBodyBytes int64, bodyReadTimeout time.Duration, maxPending int) error {
+func run(
+	listenAddr, metricsAddr string, maxBodyBytes int64, bodyReadTimeout time.Duration, maxPending int, maxHeldBytes int64,
+) error {
 	log := ctrl.Log.WithName("router")
 
 	scheme := runtime.NewScheme()
@@ -125,6 +130,7 @@ func run(listenAddr, metricsAddr string, maxBodyBytes int64, bodyReadTimeout tim
 		MaxBodyBytes:       maxBodyBytes,
 		BodyReadTimeout:    bodyReadTimeout,
 		MaxPendingPerModel: maxPending,
+		MaxHeldBytes:       maxHeldBytes,
 		Ready:              ready.Load,
 		Log:                log,
 	})

@@ -45,6 +45,8 @@ if you intentionally override the KV cache.
 | --- | --- |
 | `404` / `model_not_found` | Compare the JSON `model` value with the ModelDeployment name (or `namespace/name` if needed). Verify the deployment exists and correct the value if needed. |
 | `503` with `Retry-After` | Check the response message and the ModelDeployment's conditions. The router can still be starting, or a request held while a model starts can hit its cold-start deadline. Follow `Retry-After` and check pod events if retries keep failing. |
+| `503` / `model_overloaded` | One model has `router.maxPendingPerModel` requests waiting for it to start. Send fewer at once, or keep a pod up with `scaling.minReplicas: 1`. |
+| `503` / `router_overloaded` | The requests a router pod holds for all starting models reached `router.maxHeldBytes`. Retry once a model is up, or raise the value together with `router.resources.limits.memory`. |
 | `408` / `request_timeout` | The request body did not arrive within `router.bodyReadTimeout`. Check the client upload or proxy for stalls. For intentionally slow uploads, allow more time in the router configuration. |
 
 ## Custom runtime: QueueMetricMissing

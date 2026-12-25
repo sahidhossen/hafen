@@ -267,14 +267,14 @@ func TestMetricsInFlight(t *testing.T) {
 }
 
 func TestHoldsNotifyWithoutWaiters(t *testing.T) {
-	h := newHolds(1)
+	h := newHolds(1, 10)
 	m := types.NamespacedName{Namespace: "a", Name: "qwen"}
 	h.notify(m)
 	if h.wakeup(m) != nil || h.pending(m) != 0 {
 		t.Fatal("notify created state for a model without waiters")
 	}
-	if !h.enter(m) {
-		t.Fatal("first waiter rejected")
+	if err := h.enter(m, 1); err != nil {
+		t.Fatalf("first waiter rejected: %v", err)
 	}
 	wake := h.wakeup(m)
 	h.notify(m)
@@ -283,12 +283,87 @@ func TestHoldsNotifyWithoutWaiters(t *testing.T) {
 	default:
 		t.Fatal("notify did not wake the waiter")
 	}
-	if h.enter(m) {
-		t.Fatal("second waiter accepted beyond the cap")
+	if err := h.enter(m, 1); !errors.Is(err, errTooManyPending) {
+		t.Fatalf("got %v for a waiter beyond the cap, want %v", err, errTooManyPending)
 	}
-	h.leave(m)
+	h.leave(m, 1)
 	if h.pending(m) != 0 {
 		t.Fatal("waiter not removed")
+	}
+}
+
+func TestHoldsCapBytesAcrossModels(t *testing.T) {
+	h := newHolds(10, 100)
+	a := types.NamespacedName{Namespace: "a", Name: "qwen"}
+	b := types.NamespacedName{Namespace: "a", Name: "other"}
+	enter := func(m types.NamespacedName, size int64, want error) {
+		t.Helper()
+		if err := h.enter(m, size); !errors.Is(err, want) {
+			t.Fatalf("enter %s with %d bytes: got %v, want %v", m, size, err, want)
+		}
+	}
+
+	enter(a, 101, errHeldBytesFull)
+	enter(a, 60, nil)
+	enter(b, 41, errHeldBytesFull)
+	if len(h.models) != 1 {
+		t.Fatalf("got %d tracked models, a refused request must not leave one behind", len(h.models))
+	}
+	enter(b, 40, nil)
+	enter(a, 1, errHeldBytesFull)
+	h.leave(a, 60)
+	enter(b, 60, nil)
+	h.leave(b, 40)
+	h.leave(b, 60)
+	if h.bytes != 0 || len(h.models) != 0 {
+		t.Fatalf("got %d bytes and %d models after all waiters left, want none", h.bytes, len(h.models))
+	}
+}
+
+func TestRouterCapsHeldBytes(t *testing.T) {
+	const body = `{"model":"qwen","messages":[{"role":"user","content":"hi"}]}`
+	up := mockUpstream(t, "qwen", nil)
+	warm := mockUpstream(t, "warm", nil)
+	dir := &fakeDirectory{models: []Model{
+		coldModel("qwen", time.Minute), coldModel("other", 50*time.Millisecond), coldModel("warm", time.Minute),
+	}}
+	dir.setEndpoints("a/warm/stable", hostOf(t, warm.URL))
+	rt, base, reg := newHoldRouter(t, dir, func(c *Config) { c.MaxHeldBytes = int64(len(body)) })
+
+	held := postAsync(context.Background(), base, body)
+	waitFor(t, "the request to be held", func() bool { return pendingOf(t, reg, "qwen") == 1 })
+
+	resp := post(t, context.Background(), base, "/v1/chat/completions", `{"model":"other"}`)
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "5" {
+		t.Fatalf("got status %d, Retry-After %q, want 503 and 5", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+	if e := decodeError(t, resp); e.Code == nil || *e.Code != codeHeldBytesFull {
+		t.Fatalf("got error %+v, want code %s", e, codeHeldBytesFull)
+	}
+
+	// A model with a ready pod does not need the budget.
+	ready := <-postAsync(context.Background(), base, `{"model":"warm","messages":[{"role":"user","content":"hi"}]}`)
+	if ready.err != nil || ready.status != http.StatusOK {
+		t.Fatalf("got %+v for a ready model, want 200", ready)
+	}
+
+	dir.setEndpoints("a/qwen/stable", hostOf(t, up.URL))
+	rt.ModelChanged(types.NamespacedName{Namespace: "a", Name: "qwen"})
+	if res := <-held; res.err != nil || res.status != http.StatusOK {
+		t.Fatalf("got %+v for the held request, want 200", res)
+	}
+
+	// The budget is free again, so the other model is held until it times out.
+	again := post(t, context.Background(), base, "/v1/chat/completions", `{"model":"other"}`)
+	defer func() { _ = again.Body.Close() }()
+	if e := decodeError(t, again); e.Code == nil || *e.Code != codeNoReadyEndpoint {
+		t.Fatalf("got error %+v, want code %s", e, codeNoReadyEndpoint)
+	}
+	rt.holds.mu.Lock()
+	defer rt.holds.mu.Unlock()
+	if rt.holds.bytes != 0 {
+		t.Fatalf("got %d held bytes after a release and a timeout, want 0", rt.holds.bytes)
 	}
 }
 
